@@ -242,6 +242,18 @@ enum SaveOutcome {
     Restart,
 }
 
+// Whether logging in to `url` would cross the network unencrypted.
+fn is_cleartext_remote(url: &str) -> bool {
+    let url = url.to_ascii_lowercase();
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    !["localhost", "127.0.0.1", "[::1]"].iter().any(|local| {
+        rest.strip_prefix(local)
+            .is_some_and(|after| after.is_empty() || after.starts_with(['/', ':']))
+    })
+}
+
 async fn save_account(
     store: Arc<Store>,
     url: &str,
@@ -345,6 +357,7 @@ fn bind_callbacks(
         let store = store.clone();
         let state = state.clone();
         let handle = runtime.handle().clone();
+        let warned_url = RefCell::new(String::new());
         ui.on_save_settings(move |url, email, password| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let url = url.trim().to_string();
@@ -352,6 +365,14 @@ fn bind_callbacks(
             let password = password.to_string();
             if url.is_empty() || email.is_empty() || password.is_empty() {
                 ui.set_settings_status("Fill in the server URL, username, and password.".into());
+                return;
+            }
+            if is_cleartext_remote(&url) && *warned_url.borrow() != url {
+                *warned_url.borrow_mut() = url;
+                ui.set_settings_status(
+                    "http:// sends your password unencrypted. Connect again to continue anyway."
+                        .into(),
+                );
                 return;
             }
             ui.set_settings_busy(true);
@@ -3170,6 +3191,22 @@ mod preview_tests {
 #[cfg(test)]
 mod shortcut_tests {
     use super::*;
+
+    #[test]
+    fn warns_only_about_remote_cleartext_servers() {
+        assert!(is_cleartext_remote(
+            "http://rss.example.net/api/greader.php"
+        ));
+        assert!(is_cleartext_remote("HTTP://localhost.example.net"));
+        for safe in [
+            "https://rss.example.net",
+            "http://localhost:8080/api",
+            "http://127.0.0.1/",
+            "http://[::1]",
+        ] {
+            assert!(!is_cleartext_remote(safe), "{safe}");
+        }
+    }
 
     #[test]
     fn normalizes_editable_shortcuts() {
