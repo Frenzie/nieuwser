@@ -38,6 +38,27 @@ pub fn active_account_path(root: &Path) -> PathBuf {
     root.join(ACTIVE_ACCOUNT_FILE)
 }
 
+/// Makes the database, which holds the auth token, readable by its owner only.
+pub fn make_private(db: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        // Create the file first: SQLite gives its WAL and SHM files the database's mode.
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let mut path = db.as_os_str().to_owned();
+            path.push(suffix);
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = db;
+}
+
 /// Stable, filesystem-safe key for a normalized server URL and username.
 /// FNV-1a is used to avoid pulling in a hash dependency; the 64-bit space is
 /// ample for the handful of accounts a client will hold.
@@ -169,6 +190,30 @@ mod tests {
             .unwrap();
         store.set_read(&[id.to_string()], true).unwrap();
         assert_eq!(store.outbox(10).unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn makes_new_and_existing_databases_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root();
+        std::fs::create_dir_all(&root).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let new = root.join("new.db");
+        make_private(&new);
+        Store::open(&new)
+            .unwrap()
+            .set_account("https://a", "me")
+            .unwrap();
+        assert_eq!(mode(&new), 0o600);
+
+        let existing = root.join("existing.db");
+        std::fs::write(&existing, "").unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o644)).unwrap();
+        make_private(&existing);
+        assert_eq!(mode(&existing), 0o600);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn temp_root() -> PathBuf {

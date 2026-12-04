@@ -115,6 +115,7 @@ fn main() -> Result<()> {
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    accounts::make_private(&db_path);
     let store = Arc::new(Store::open(&db_path)?);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -273,6 +274,7 @@ async fn save_account(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    accounts::make_private(&path);
     let target = Store::open(&path)?;
     if let Some((existing_base, existing_email)) = target.account()?
         && (existing_base != base || existing_email != email)
