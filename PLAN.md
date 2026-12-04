@@ -3,16 +3,12 @@
 A native FreshRSS desktop client in Rust. Linux is the primary target; Windows and macOS
 must remain buildable. Slint is the UI toolkit for the prototype.
 
-Status: M0–M4 complete; M5 substantially complete (2026-10-21).
-
 ## Decisions
 
 - **UI:** Slint. The UI must stay replaceable, so all business logic lives in `nieuwser-core`.
 - **Article view:** block-level document IR (headings, paragraphs, lists, quotes, code, rules,
-  tables, images) rendered with native Slint widgets; inline links open externally. The reader
-  renders the block model in an all-at-once `VerticalLayout` inside a `Flickable`, with title/meta
-  as leading blocks, so images and touch drags work reliably. A skeleton covers loading, and Noto
-  Emoji is bundled for consistent/fast emoji fallback. No embedded webview or Blitz.
+  tables, images) rendered with native Slint widgets; inline links open externally. No embedded
+  webview or Blitz. See UI for the layout.
 - **Search:** SQLite FTS5 over title, author, summary, and content, using prefix terms with a
   feed-title fallback. Existing rows are backfilled once on migration.
 - **Network safety:** HTTP response bodies are bounded. Remote images reject private, loopback,
@@ -115,7 +111,8 @@ position are stored in SQLite and restored on launch; Wayland position saves are
 because that compositor does not expose them.
 
 Reader blocks use native `StyledText` with inline emphasis, code, and clickable links. The reader
-renders the block model in an all-at-once `VerticalLayout` inside a `Flickable`; title/meta are
+renders the block model in an all-at-once `VerticalLayout` inside a `Flickable` (not a virtualized
+`ListView`, so images and touch drags work reliably); title/meta are
 leading blocks — the meta line is "feed · author · date", skipping empty parts — and a skeleton
 covers the loading gap. Dates are absolute ("29 Feb 2024"), computed in UTC from the stored
 `published` seconds so no timezone database is needed; the article list keeps its relative ages. Noto Emoji is bundled and registered as
@@ -149,8 +146,9 @@ Keyboard-first: `j` next article, `k` previous, `↑`/`↓` scroll the reader, `
 `f` toggle star, `o`/`Ctrl+O` open the selected article(s) in the browser, `Ctrl+A` select all
 articles in the current view, `Shift+↑`/`Shift+↓` extend the selected range in the list, `Esc`
 close settings,
-close the compact feed drawer, or return from the compact reader to the article list, and `?`
-opens the shortcut help. The five command keys are editable from Settings → Keyboard shortcuts;
+close the compact feed drawer, or return from the compact reader to the article list, `Ctrl+Z`
+undo explicit read/star actions (session-scoped), and `?` opens the shortcut help. Mark-all-read
+asks for confirmation. The five command keys are editable from Settings → Keyboard shortcuts;
 bindings are stored in SQLite. Reader/navigation keys are fixed. In both layouts, three quick
 presses of Space/`↓`/PageDown advance to the next article once the reader is at the bottom, and
 Shift+Space/`↑`/PageUp go to the previous one at the top. A progress hint appears while the
@@ -196,18 +194,18 @@ Already suitable:
 Blockers and required work:
 
 1. **`arboard` does not compile for Android.** It is only used for "copy selected links"
-   (`apps/nieuwser/src/main.rs:1928`). Make it non-Android and disable that action initially, or
+   (`set_clipboard_text` in `apps/nieuwser/src/main.rs`). Make it non-Android and disable that action initially, or
    add a JNI `ClipboardManager` helper.
-2. **Binary-only entry point.** `apps/nieuwser/src/main.rs:62` owns `main`. Add a library target
+2. **Binary-only entry point.** `apps/nieuwser/src/main.rs` owns `main`. Add a library target
    (`crate-type = ["cdylib", "rlib"]`), move startup into a shared `run()`, and export
    `#[unsafe(no_mangle)] android_main` that calls `slint::android::init`.
 3. **Database path.** `directories::ProjectDirs` returns `None` on Android, leaving an unwritable
-   relative fallback (`apps/nieuwser/src/main.rs:1999`). Pass
+   relative fallback (`data_root` in `apps/nieuwser/src/accounts.rs`). Pass
    `AndroidApp::internal_data_path()` into the app instead.
 4. **External links.** `open_external` spawns `xdg-open`/`open`/`cmd`
-   (`apps/nieuwser/src/main.rs:1584`); Android needs a JNI `ACTION_VIEW` intent.
+   (`open_external` in `apps/nieuwser/src/main.rs`); Android needs a JNI `ACTION_VIEW` intent.
 5. **Window constraints.** `min-width: 560px; min-height: 480px`
-   (`apps/nieuwser/ui/app.slint:442`) exceeds phone dimensions. Lower them or make them
+   (`MainWindow` in `apps/nieuwser/ui/app.slint`) exceeds phone dimensions. Lower them or make them
    desktop-only.
 6. **Manifest/config:** `INTERNET` permission, app ID, icon, and a cleartext-HTTP policy for
    self-hosted FreshRSS servers (HTTPS needs none).
@@ -329,168 +327,39 @@ shortest path if that device class is acceptable.
 - **M2 — offline writes:** read/star/mark-all, outbox replay, background sync. *(done)*
 - **M3 — polish:** keyboard, search, themes, settings/onboarding, cache budget. *(done)*
 - **M4 — content:** reader document IR, image cache, feed icons. *(done)*
-- **M5 — hardening:** large accounts, retries, packaging. *(packaging, search, security,
-  reader performance, a 10k-item soak, the 0.2.1 live-server pass, and transient outbox retention
-  tests are done; a live permanent-4xx/dead-letter case and the end-to-end release run remain)*
+- **M5 — hardening:** large accounts, retries, packaging. *(substantially done; see Next up)*
 
 ## Current status
 
-Working today:
+Everything described above is implemented. `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace`
+pass; GitHub CI runs the same on the test matrix.
 
-- `nieuwser-core`: greader auth, CSRF token, subscriptions/tags/unread counts, stream
-  contents, item IDs/contents, edit-tag, mark-all-as-read, incremental pagination, outbox replay,
-  unread/starred reconciliation, and bounded HTTP response reads.
-- SQLite store: feeds/folders/items/outbox/sync state, local read/star changes, queries,
-  cached media, a shared byte budget for bodies and media, and an FTS5 article index.
-- `nieuwser-cli`: `sync`, `feeds`, `items`, `mark-read`, `mark-all-read`.
-- Slint app: three-pane shell with a compact single-pane layout and feed drawer,
-  settings/onboarding dialog, stored auth token, background sync
-  (startup plus every 15 minutes), last-sync display, optional mark-read-on-open, keyboard
-  navigation, local search, all/unread/read article filters, feed selection, paginated article
-  list, Flickable-backed rich reader, loading skeleton, bundled emoji fallback, cached feed
-  icons and article images, persisted light/dark theme, restored window geometry, editable
-  shortcuts and shortcut help, read/star/mark-all actions, refresh that preserves the open
-  article's reader position and keeps read items visible until the view changes, and browser
-  opening from the reader toolbar, keyboard, double-click, and middle-click.
-- Tests: 44 core tests plus 28 app tests, covering API parsing/auth, reader blocks,
-  storage/migration, FTS search/backfill, read filtering, reconciliation, cache eviction, image
-  URL safety, HTTP body limits, a mocked end-to-end sync, shortcut validation, article-list
-  reveal, refresh retention, and long-reader rendering.
-- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`
-  pass. GitHub CI runs the test matrix, formatting, and clippy.
-- Validated against a local FreshRSS dev server: 9 feeds, 157 items, 34 unread; repeat sync
-  reports 0 new items; mark read/unread and star/unstar round-trip; onboarding, token reuse on
-  restart, expired-token re-prompt, startup auto-sync, selection-preserving refresh, optional
-  read-on-open, keyboard navigation, local search, on-demand article restore after cache
-  eviction, rich rendering of headings, lists, links, tables, images, and cached feed icons.
-- Re-validated the 0.2.1 sync path against the same dev server (9 feeds, 157 items, 7 unread):
-  first sync 1.6 s, incremental sync 29 ms, unread and starred-only backfill, microsecond
-  mark-all cutoff semantics, modified-article pickup via the `ot` watermark, and star/unstar
-  round-trip passed; server state was restored. Dead-letter/permanent-4xx remains mock-only
-  because the dev server accepts malformed requests.
-- Soak-tested a 10,000-item mock account (5,000 unread): initial sync 3.1 s, then 1,000/sync
-  backfill converged after five syncs (~1.8 s each) with a 15 MiB database and an empty outbox.
-  Built the 0.2.1 Linux AppImage, `.deb`, and tarball locally.
-- Linux packaging validated locally: AppImage, `.deb`, and `.tar.gz` build; the AppImage bundles
-  xkbcommon and supports desktop integration; repeated `.tar.gz`/`.deb` builds are byte-identical.
+Validated:
+
+- Local FreshRSS dev server (9 feeds, 157 items): first sync 1.6 s, incremental sync 29 ms,
+  unread/starred backfill, microsecond mark-all cutoff, modified-article pickup via the `ot`
+  watermark, read/star round-trips, onboarding, token reuse, expired-token re-prompt, and
+  on-demand article restore after cache eviction.
+- 10,000-item mock account (5,000 unread): initial sync 3.1 s, then 1,000/sync backfill converged
+  after five syncs (~1.8 s each) with a 15 MiB database and an empty outbox.
+- Linux packaging locally: AppImage, `.deb`, and `.tar.gz` build; repeated `.tar.gz`/`.deb`
+  builds are byte-identical.
+- Dead-letter/permanent-4xx is mock-only: the dev server accepts malformed requests.
 
 Known issues:
 
-- Reader layout still needs explicit widths on the body `ReaderText` chunks. With edition 1.19 the
-  repeated-cell measurement bug (#13655, fixed by #13683) is gone — the position is now reachable
-  to the last line — but a `StyledText` without a `width` still reports its unwrapped preferred
-  width, which overflows the reading column. The chunk widths therefore stay; only the reader
-  title lost its workaround width.
-
-Recent changes (2026-11-11):
-
-- Added "open with" for a configurable external program (default `mpv --force-window=yes {}`),
-  reachable with `Shift+O` and from the article context menu, so video links can go to a player
-  instead of the browser. The template is parsed with `shell-words` into arguments without
-  running a shell; `{}` marks the URL. Settings gained the command field, and the read-on-open
-  setting is now labelled for both openers.
-- The reader's meta line now ends with the article's published date (`29 Feb 2024`, UTC), next to
-  the feed and author; blank authors and unknown dates drop out instead of leaving separators.
-  Both the reader and the adjacent-article preview share one `item_meta` helper.
-- Moved the interface typography to `rem` against `Window.default-font-size: 15px`: 62 hard-coded
-  `px` sizes became relative values (body `1rem`, 12px → `0.8rem`, 11px → `0.733rem`, headings
-  `1.333–1.467rem`), so the UI now scales from one number. Reader typography stays in `px` because
-  article text has its own fixed reading scale.
-- Version 0.3.1. Text selection in the reader was tried and reverted: Slint 1.19's `selectable`
-  `StyledText` grabs the mouse on an ordinary press, so dragging over an article selected text
-  instead of scrolling. `mouse-drag-pan-enabled` plus Shift+drag worked in principle but felt
-  poor in practice, so `selectable` is off and drag-to-scroll behaves as before. Revisit if Slint
-  grows a way to select without competing with the Flickable's drag gesture.
-- Upgraded to Slint 1.19.0 from crates.io; the temporary `[patch.crates-io]` block that tracked
-  the `pre-release/1.19` branch is gone, so the lockfile no longer contains a Git dependency.
-  **The project now opts into edition 1.19** via
-  `slint_build::CompilerConfiguration::with_edition((1, 19))` in `build.rs`, which brings the
-  `if`/`for` sizing fix that the reader previously worked around. API changes taken:
-  `unstable-fontique-011` → `-012` (`fontique_012` module) and the dev-only `i-slint-core` pin.
-  Adopted 1.19 features: `ListView.ensure-row-visible()` replaces the hand-rolled row math in
-  `reveal-article()` (with `ScrollBehavior.instant`, so `j`/`k` never queue up smooth-scroll
-  animations), and the reader is announced to assistive tech via `accessible-role: text`.
-  Wheel/touchpad scrolling on the reader uses Slint's own `Flickable` handler instead of our
-  arithmetic; the compact-mode touch drag still pans manually. Settings that a project file would hold (edition today, font
-  locations later) are passed through `build.rs`; a `slint-project.json` is the natural next
-  step once there is more to configure.
-- Added accessibility semantics to the feed tree and article list (list/list-item roles, composed
-  labels, item index/count/selected, default/expand actions), verified through Slint's runtime MCP
-  server. `load_more` now dedupes against rows retained by a refresh before appending and
-  advancing the page offset, and `reveal-article()` uses one row-height token plus the list height
-  instead of assuming an internal `visible-height` property.
-- Updated dependencies: `rusqlite` 0.41 → 0.43 (bundled SQLite 3.54.1; 0.43 is use-after-free
-  fixes and rejection of empty/comment-only SQL) plus lockfile-only patch bumps (syn, uuid, itoa,
-  crc32fast, webbrowser, webpki-root-certs, rustls-pki-types, …).
-
-Recent changes (2026-11-10):
-
-- Refreshes now update the article list in place instead of rebuilding it: the open article's
-  reader position is preserved, items read during the session stay visible in filtered lists
-  until the view changes, and the selected feed/folder remains in the sidebar when its matching
-  count reaches zero. Rendering tests share one headless Slint platform and serialize on a
-  mutex, since Slint keeps the first installed platform for the whole test process.
-
-Recent changes (2026-10-24):
-
-- Added session-scoped Ctrl+Z undo for explicit read/star actions and a confirmation dialog for
-  mark-all-read.
-
-Recent changes (2026-10-23):
-
-- Hardened sync: mark-all-read now uses microseconds, reconciliation respects queued and
-  dead-lettered operations, the server `updated` time is the incremental watermark, missing
-  unread/starred contents are backfilled by ID, permanent 4xx pushes no longer block the outbox,
-  and empty subscription responses cannot wipe the archive.
-- Added Ctrl+A select-all and Shift+Up/Down range selection in the article list, 2x HiDPI README
-  screenshots using a real CC BY article, and QtSvg-compatible icon assets; bumped the version
-  to 0.2.1.
-- Split storage into one SQLite profile per server/account, with legacy single-DB migration and
-  an automatic restart into the selected profile.
-- Re-validated the sync path against the local FreshRSS dev server: incremental watermark,
-  unread/starred backfill, microsecond mark-all cutoff, modified-article pickup, and star/unstar
-  round-trip passed; dead-letter/permanent-4xx remains mock-only.
-- Added outbox-retention regressions: 503/429/401/network failures and a late failure in a
-  multi-op batch leave every unsent operation intact for replay, queued rows survive a database
-  reopen, and mark-all timestamps survive the retry.
-- Made remote-ID reconciliation use indexed timestamp matches, skipped FTS reindexing for
-  unchanged items, bounded adjacent-preview parsing, and throttled cache-budget checks after
-  image fetches.
-- Extended triple-press article navigation to the regular layout and to `↑`/`↓`/PageUp/PageDown,
-  gated at the reader's top/bottom like the swipe gesture, with a progress hint.
-- Assessed an e-ink port (custom Slint framebuffer backend, FBInk refresh, evdev input); see the
-  E-ink section.
-- Fixed compact-reader touch scrolling: the swipe handler pans the reader with relative drag
-  deltas and only shows article previews at the top/bottom edges, so mid-article drags no longer
-  jump or stall.
-
-Recent changes (2026-10-22):
-
-- Replaced the all-at-once reader with a virtualized `ListView` (later replaced again by the
-  Flickable-backed block layout so touch drags on images work), added a loading skeleton, and
-  registered bundled Noto Emoji as the fallback font.
-- Added FTS5 search with one-time indexing of existing articles.
-- Bounded HTTP bodies and hardened remote image fetching against SSRF, redirects, oversized
-  images, and decode bombs; capped concurrent image fetches.
-- Preserved article-list identity across refreshes, kept the active row visible on `j`/`k`, and
-  right-aligned feed unread counts.
-- Added the browser icon/button, `o`/`Ctrl+O`, and double/middle-click article opening.
-- Added a compact single-pane layout below 900 px, with a feed drawer, reader back button, and
-  Escape navigation.
-- Added shortcut help (`?`) and editable single-key command bindings stored in SQLite.
-- Added remembered window size and position.
-- Added all/unread/read article filters and compact-reader vertical swipe pagination with adjacent
-  article previews, plus right-swipe back to the list and triple-Space next navigation.
-- Added the release workflow, reproducible Linux packaging, AppImage integration/smoke test,
-  and clippy in CI.
+- Reader layout still needs explicit widths on the body `ReaderText` chunks: a `StyledText`
+  without a `width` reports its unwrapped preferred width, which overflows the reading column.
+- Text selection in the reader was tried and reverted: Slint 1.19's `selectable` `StyledText`
+  grabs the mouse on an ordinary press, so dragging selected text instead of scrolling. Revisit
+  if Slint grows a way to select without competing with the Flickable's drag gesture.
 
 Next up:
 
-1. Finish M5: a live permanent-4xx/dead-letter case and the end-to-end release run (push plus
-   macOS/Windows CI).
-2. Exercise macOS and Windows packaging in CI.
-3. Platform-native styling, fonts, and menu integration.
-
+1. Finish M5: a live permanent-4xx/dead-letter case and an end-to-end release run that
+   exercises macOS and Windows packaging in CI.
+2. Platform-native styling, fonts, and menu integration.
 
 ## How to run
 
@@ -539,7 +408,7 @@ The official Slint skill and docs MCP server from
 
 ## Open questions
 
-- Final app name and license.
+- Final app name.
 - Whether to add an optional Blitz/HTML renderer for full fidelity after v1; the block reader
   remains the default and Blitz is explicitly out of scope for now.
 - Feed management timing.
