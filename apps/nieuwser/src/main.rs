@@ -18,13 +18,6 @@ use nieuwser_core::store::ItemSummary;
 use nieuwser_core::{Client, Store, SyncEngine, SyncReport};
 use slint::{ComponentHandle, Model, ModelRc, StyledText, VecModel};
 
-#[derive(Clone)]
-struct ReaderView {
-    title: String,
-    meta: String,
-    blocks: ModelRc<ReaderBlock>,
-}
-
 #[derive(Clone, PartialEq, Eq)]
 struct ViewKey {
     stream: Stream,
@@ -47,35 +40,38 @@ struct UiState {
     undo: VecDeque<UndoAction>,
 }
 
-#[derive(Debug)]
-struct ReadChange {
-    id: String,
-    was_read: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flag {
+    Read,
+    Starred,
 }
 
-#[derive(Debug)]
-struct StarChange {
-    id: String,
-    was_starred: bool,
-}
-
-#[derive(Debug)]
-enum UndoAction {
-    Read(Vec<ReadChange>),
-    Starred(Vec<StarChange>),
-}
-
-impl UndoAction {
-    fn len(&self) -> usize {
+impl Flag {
+    fn get(self, item: &ItemSummary) -> bool {
         match self {
-            Self::Read(changes) => changes.len(),
-            Self::Starred(changes) => changes.len(),
+            Self::Read => item.read,
+            Self::Starred => item.starred,
         }
     }
 
-    fn is_empty(&self) -> bool {
-        self.len() == 0
+    fn set(self, item: &mut ItemSummary, value: bool) {
+        match self {
+            Self::Read => item.read = value,
+            Self::Starred => item.starred = value,
+        }
     }
+}
+
+#[derive(Debug)]
+struct Change {
+    id: String,
+    was: bool,
+}
+
+#[derive(Debug)]
+struct UndoAction {
+    flag: Flag,
+    changes: Vec<Change>,
 }
 
 static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -109,7 +105,7 @@ thread_local! {
     // HashMap::new is not const on the supported Rust version.
     #[allow(clippy::missing_const_for_thread_local)]
     static IMAGE_CACHE: RefCell<HashMap<(String, u32), slint::Image>> = RefCell::new(HashMap::new());
-    static READER_CACHE: RefCell<VecDeque<(String, ReaderView)>> =
+    static READER_CACHE: RefCell<VecDeque<(String, ModelRc<ReaderBlock>)>> =
         const { RefCell::new(VecDeque::new()) };
 }
 
@@ -418,11 +414,8 @@ fn bind_callbacks(
         let ui_weak = ui.as_weak();
         let store = store.clone();
         ui.on_set_mark_read_on_open(move |value| {
-            if let Some(ui) = ui_weak.upgrade()
-                && let Err(error) =
-                    store.set_state("mark_read_on_open", if value { "1" } else { "0" })
-            {
-                ui.set_status(format!("Settings failed: {error}").into());
+            if let Some(ui) = ui_weak.upgrade() {
+                save_flag(&ui, &store, "mark_read_on_open", value);
             }
         });
     }
@@ -431,11 +424,8 @@ fn bind_callbacks(
         let ui_weak = ui.as_weak();
         let store = store.clone();
         ui.on_set_mark_read_on_open_browser(move |value| {
-            if let Some(ui) = ui_weak.upgrade()
-                && let Err(error) =
-                    store.set_state("mark_read_on_open_browser", if value { "1" } else { "0" })
-            {
-                ui.set_status(format!("Settings failed: {error}").into());
+            if let Some(ui) = ui_weak.upgrade() {
+                save_flag(&ui, &store, "mark_read_on_open_browser", value);
             }
         });
     }
@@ -447,9 +437,7 @@ fn bind_callbacks(
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_dark_mode(value);
                 ui.global::<Theme>().set_dark(value);
-                if let Err(error) = store.set_state("dark_mode", if value { "1" } else { "0" }) {
-                    ui.set_status(format!("Settings failed: {error}").into());
-                }
+                save_flag(&ui, &store, "dark_mode", value);
             }
         });
     }
@@ -652,7 +640,7 @@ fn bind_callbacks(
         let state = state.clone();
         ui.on_set_selection_read(move |read| {
             if let Some(ui) = ui_weak.upgrade() {
-                mark_selected_read(&ui, &store, &state, read);
+                mark_selected(&ui, &store, &state, Flag::Read, read);
             }
         });
     }
@@ -663,7 +651,7 @@ fn bind_callbacks(
         let state = state.clone();
         ui.on_set_selection_starred(move |starred| {
             if let Some(ui) = ui_weak.upgrade() {
-                mark_selected_starred(&ui, &store, &state, starred);
+                mark_selected(&ui, &store, &state, Flag::Starred, starred);
             }
         });
     }
@@ -772,7 +760,7 @@ fn bind_callbacks(
             let Some(item) = selected_item_or_first(&state, ui.get_article_index()) else {
                 return;
             };
-            mark_selected_read(&ui, &store, &state, !item.read);
+            mark_selected(&ui, &store, &state, Flag::Read, !item.read);
         });
     }
 
@@ -785,7 +773,7 @@ fn bind_callbacks(
             let Some(item) = selected_item_or_first(&state, ui.get_article_index()) else {
                 return;
             };
-            mark_selected_starred(&ui, &store, &state, !item.starred);
+            mark_selected(&ui, &store, &state, Flag::Starred, !item.starred);
         });
     }
 
@@ -809,10 +797,7 @@ fn bind_callbacks(
             let feed_index = ui.get_feed_index();
             let stream = current_stream(&state, feed_index);
             // FreshRSS compares mark-all-read timestamps with microsecond entry IDs.
-            let ts_us = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_micros() as i64;
+            let ts_us = since_epoch().as_micros() as i64;
             if let Err(error) = store.mark_all_read(&stream, ts_us) {
                 ui.set_status(format!("Update failed: {error}").into());
                 return;
@@ -832,9 +817,7 @@ fn bind_callbacks(
         let handle = runtime.handle().clone();
         ui.on_refresh(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let account = store.account().ok().flatten();
-            let token = store.auth_token().ok().flatten();
-            let (Some((base, _email)), Some(token)) = (account, token) else {
+            let Some((base, token)) = store.credentials().ok().flatten() else {
                 ui.invoke_open_settings();
                 ui.set_settings_status("Enter your FreshRSS details to sync.".into());
                 return;
@@ -850,9 +833,7 @@ fn start_sync_if_configured(
     state: &Arc<Mutex<UiState>>,
     handle: &tokio::runtime::Handle,
 ) {
-    let account = store.account().ok().flatten();
-    let token = store.auth_token().ok().flatten();
-    if let (Some((base, _email)), Some(token)) = (account, token) {
+    if let Some((base, token)) = store.credentials().ok().flatten() {
         spawn_sync(ui, store, state, handle, base, token);
     }
 }
@@ -933,10 +914,7 @@ fn schedule_push(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>
         if store.outbox(1).map(|ops| ops.is_empty()).unwrap_or(true) {
             return;
         }
-        let Some((base, _)) = store.account().ok().flatten() else {
-            return;
-        };
-        let Some(token) = store.auth_token().ok().flatten() else {
+        let Some((base, token)) = store.credentials().ok().flatten() else {
             return;
         };
 
@@ -1128,26 +1106,42 @@ fn last_synced_text(store: &Store) -> String {
 }
 
 fn sync_age(secs: i64) -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    sync_age_at(secs, now)
+    sync_age_at(secs, since_epoch().as_secs() as i64)
 }
 
 fn sync_age_at(secs: i64, now: i64) -> String {
     if secs <= 0 {
         return "just now".into();
     }
+    match short_age(secs, now).as_str() {
+        "now" => "just now".into(),
+        age => format!("{age} ago"),
+    }
+}
+
+fn since_epoch() -> Duration {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+}
+
+// "now", "5m", "3h", "2d".
+fn short_age(secs: i64, now: i64) -> String {
     let delta = (now - secs).max(0);
     if delta < 60 {
-        "just now".into()
+        "now".into()
     } else if delta < 3_600 {
-        format!("{}m ago", delta / 60)
+        format!("{}m", delta / 60)
     } else if delta < 86_400 {
-        format!("{}h ago", delta / 3_600)
+        format!("{}h", delta / 3_600)
     } else {
-        format!("{}d ago", delta / 86_400)
+        format!("{}d", delta / 86_400)
+    }
+}
+
+fn save_flag(ui: &MainWindow, store: &Store, key: &str, value: bool) {
+    if let Err(error) = store.set_state(key, if value { "1" } else { "0" }) {
+        ui.set_status(format!("Settings failed: {error}").into());
     }
 }
 
@@ -1538,23 +1532,32 @@ fn spawn_icon_fetch(
     });
 }
 
+// The stream at `index` with the current read filter and search query.
+fn view_key(ui: &MainWindow, state: &Arc<Mutex<UiState>>, index: i32) -> Option<ViewKey> {
+    let stream = state
+        .lock()
+        .unwrap()
+        .streams
+        .get(index.max(0) as usize)
+        .cloned()?;
+    Some(ViewKey {
+        stream,
+        read: article_read_filter(ui.get_article_filter().as_str()),
+        query: ui.get_search_query().to_string(),
+    })
+}
+
 fn load_stream(
     ui: &MainWindow,
     store: &Store,
     state: &Arc<Mutex<UiState>>,
     index: i32,
 ) -> Result<()> {
-    let stream = {
-        let state = state.lock().unwrap();
-        state.streams.get(index.max(0) as usize).cloned()
-    };
-    let Some(stream) = stream else {
+    let Some(view) = view_key(ui, state, index) else {
         return Ok(());
     };
-
-    let query = ui.get_search_query().to_string();
-    let read = article_read_filter(ui.get_article_filter().as_str());
-    let items = store.items_filtered(&stream, ARTICLE_PAGE, 0, read, Some(query.as_str()))?;
+    let items =
+        store.items_filtered(&view.stream, ARTICLE_PAGE, 0, view.read, Some(&view.query))?;
     let has_more = items.len() as i64 == ARTICLE_PAGE;
 
     {
@@ -1563,11 +1566,7 @@ fn load_stream(
         state.loaded = state.items.len();
         state.selected.clear();
         state.anchor = None;
-        state.view = Some(ViewKey {
-            stream,
-            read,
-            query,
-        });
+        state.view = Some(view);
     }
     sync_article_rows(ui, state);
     ui.set_has_more_articles(has_more);
@@ -1726,22 +1725,16 @@ fn adjust_starred_read(ui: &MainWindow, unread_delta: i32) {
 }
 
 fn load_more(ui: &MainWindow, store: &Store, state: &Arc<Mutex<UiState>>) -> Result<()> {
-    let (stream, offset) = {
-        let state = state.lock().unwrap();
-        let index = ui.get_feed_index().max(0) as usize;
-        (state.streams.get(index).cloned(), state.loaded)
-    };
-    let Some(stream) = stream else {
+    let Some(view) = view_key(ui, state, ui.get_feed_index()) else {
         return Ok(());
     };
-    let query = ui.get_search_query();
-    let read = article_read_filter(ui.get_article_filter().as_str());
+    let offset = state.lock().unwrap().loaded;
     let items = store.items_filtered(
-        &stream,
+        &view.stream,
         ARTICLE_PAGE,
         offset as i64,
-        read,
-        Some(query.as_str()),
+        view.read,
+        Some(&view.query),
     )?;
     if items.is_empty() {
         ui.set_has_more_articles(false);
@@ -1798,22 +1791,10 @@ fn refresh_list_preserving_view(
     state: &Arc<Mutex<UiState>>,
     stream_index: i32,
 ) -> Result<()> {
-    let stream = {
-        let state = state.lock().unwrap();
-        state.streams.get(stream_index.max(0) as usize).cloned()
-    };
-    let Some(stream) = stream else {
+    let Some(view) = view_key(ui, state, stream_index) else {
         return Ok(());
     };
-    let query = ui.get_search_query().to_string();
-    let read = article_read_filter(ui.get_article_filter().as_str());
-    let same_view = state
-        .lock()
-        .unwrap()
-        .view
-        .as_ref()
-        .is_some_and(|view| view.stream == stream && view.read == read && view.query == query);
-    if !same_view {
+    if state.lock().unwrap().view.as_ref() != Some(&view) {
         return load_stream(ui, store, state, stream_index);
     }
 
@@ -1835,7 +1816,7 @@ fn refresh_list_preserving_view(
     };
 
     let limit = loaded.max(ARTICLE_PAGE as usize).min(1000) as i64;
-    let fetched = store.items_filtered(&stream, limit, 0, read, Some(query.as_str()))?;
+    let fetched = store.items_filtered(&view.stream, limit, 0, view.read, Some(&view.query))?;
     let fetched_count = fetched.len();
     let has_more = fetched_count as i64 == limit;
     let items = merge_refreshed_items(fetched, previous);
@@ -1938,15 +1919,10 @@ fn summary_meta(item: &ItemSummary) -> String {
 }
 
 fn preview_excerpt(store: &Store, id: &str) -> String {
-    let Ok(Some(item)) = store.item(id) else {
-        return String::new();
-    };
-    let html = if !item.content_html.trim().is_empty() {
-        &item.content_html
-    } else {
-        &item.summary_html
-    };
-    preview_text(html)
+    match store.item(id) {
+        Ok(Some(item)) => preview_text(item.body_html()),
+        _ => String::new(),
+    }
 }
 
 // A preview shows at most 80 words, so parsing a whole long article wastes
@@ -1980,21 +1956,24 @@ fn select_article(
     ui.invoke_scroll_reader_to_top();
     ui.set_reader_loading(false);
 
-    let meta = item_meta(
-        &summary.feed_title,
-        summary.author.as_deref(),
-        summary.published,
-    );
-    ui.set_reader_title(display_title(&summary.title).into());
-    ui.set_reader_meta(meta.into());
+    let title = display_title(&summary.title);
+    let meta = summary_meta(&summary);
+    ui.set_reader_title(title.as_str().into());
+    ui.set_reader_meta(meta.as_str().into());
+    let mark_read = mark_read && ui.get_mark_read_on_open() && !summary.read;
 
-    if let Some(view) = cached_reader(&id) {
-        hydrate_reader_images(ui, store, state, &view.blocks);
-        ui.set_reader_title(view.title.into());
-        ui.set_reader_meta(view.meta.into());
-        ui.set_reader_blocks(view.blocks);
-        if mark_read && ui.get_mark_read_on_open() && !summary.read {
-            mark_item_read(ui, store, state, &id, &summary.feed_id)?;
+    if let Some(blocks) = cached_reader(&id) {
+        hydrate_reader_images(ui, store, state, &blocks);
+        ui.set_reader_blocks(blocks);
+        if mark_read {
+            set_items_flag(
+                ui,
+                store,
+                state,
+                Flag::Read,
+                std::slice::from_ref(&id),
+                true,
+            )?;
         }
         return Ok(());
     }
@@ -2002,17 +1981,9 @@ fn select_article(
     let Some(item) = store.item(&id)? else {
         return Ok(());
     };
-    let html = if !item.content_html.trim().is_empty() {
-        &item.content_html
-    } else {
-        &item.summary_html
-    };
+    let html = item.body_html();
     let needs_fetch = html.trim().is_empty();
 
-    let meta = item_meta(&item.feed_title, item.author.as_deref(), item.published);
-    let title = display_title(&item.title).to_string();
-    ui.set_reader_title(title.clone().into());
-    ui.set_reader_meta(meta.clone().into());
     if needs_fetch {
         if allow_fetch {
             ui.set_reader_loading(true);
@@ -2046,25 +2017,23 @@ fn select_article(
             ui.set_reader_blocks(blocks.clone());
             ui.set_reader_loading(false);
             spawn_reader_images(ui, store, state, image_urls);
-            remember_reader(
-                id.clone(),
-                ReaderView {
-                    title,
-                    meta,
-                    blocks,
-                },
-            );
+            remember_reader(id.clone(), blocks);
         }
     }
 
-    if mark_read && ui.get_mark_read_on_open() && !item.read {
-        mark_item_read(ui, store, state, &id, &item.feed_id)?;
+    if mark_read {
+        set_items_flag(
+            ui,
+            store,
+            state,
+            Flag::Read,
+            std::slice::from_ref(&id),
+            true,
+        )?;
     }
 
     if allow_fetch && needs_fetch {
-        let account = store.account().ok().flatten();
-        let token = store.auth_token().ok().flatten();
-        if let (Some((base, _)), Some(token)) = (account, token) {
+        if let Some((base, token)) = store.credentials().ok().flatten() {
             let ui_weak = ui.as_weak();
             let store = store.clone();
             let state = state.clone();
@@ -2084,10 +2053,11 @@ fn select_article(
                     match result {
                         Ok(items) if !items.is_empty() => {
                             let _ = store.upsert_items(&items);
-                            let loaded = store.item(&id).ok().flatten().is_some_and(|item| {
-                                !item.content_html.trim().is_empty()
-                                    || !item.summary_html.trim().is_empty()
-                            });
+                            let loaded = store
+                                .item(&id)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|item| !item.body_html().trim().is_empty());
                             if loaded {
                                 let _ = select_article(&ui, &store, &state, index, false, false);
                             } else {
@@ -2450,24 +2420,24 @@ fn context_selection(state: &Arc<Mutex<UiState>>, index: i32) -> bool {
     true
 }
 
-fn cached_reader(id: &str) -> Option<ReaderView> {
+fn cached_reader(id: &str) -> Option<ModelRc<ReaderBlock>> {
     READER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         let index = cache.iter().position(|(key, _)| key == id)?;
         let entry = cache.remove(index)?;
-        let view = entry.1.clone();
+        let blocks = entry.1.clone();
         cache.push_back(entry);
-        Some(view)
+        Some(blocks)
     })
 }
 
-fn remember_reader(id: String, view: ReaderView) {
+fn remember_reader(id: String, blocks: ModelRc<ReaderBlock>) {
     READER_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if let Some(index) = cache.iter().position(|(key, _)| *key == id) {
             cache.remove(index);
         }
-        cache.push_back((id, view));
+        cache.push_back((id, blocks));
         while cache.len() > READER_CACHE_LIMIT {
             cache.pop_front();
         }
@@ -2504,67 +2474,29 @@ fn hydrate_reader_images(
     }
 }
 
-fn mark_item_read(
-    ui: &MainWindow,
-    store: &Arc<Store>,
+// The loaded items among `ids` whose flag differs from `value`, with their current value.
+fn flag_changes(
     state: &Arc<Mutex<UiState>>,
-    id: &str,
-    feed_id: &str,
-) -> Result<()> {
-    store.set_read(&[id.to_string()], true)?;
-    let starred = {
-        let mut state = state.lock().unwrap();
-        let starred = state
-            .items
-            .iter()
-            .find(|item| item.id == id)
-            .is_some_and(|item| item.starred);
-        if let Some(item) = state.items.iter_mut().find(|item| item.id == id) {
-            item.read = true;
-        }
-        starred
-    };
-    sync_article_rows(ui, state);
-    adjust_unread(ui, feed_id, -1);
-    if starred {
-        adjust_starred_read(ui, -1);
-    }
-    schedule_push(ui, store, state);
-    Ok(())
-}
-
-fn read_changes(state: &Arc<Mutex<UiState>>, ids: &[String], read: bool) -> Vec<ReadChange> {
+    ids: &[String],
+    flag: Flag,
+    value: bool,
+) -> Vec<Change> {
     let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
     state
         .lock()
         .unwrap()
         .items
         .iter()
-        .filter(|item| ids.contains(item.id.as_str()) && item.read != read)
-        .map(|item| ReadChange {
+        .filter(|item| ids.contains(item.id.as_str()) && flag.get(item) != value)
+        .map(|item| Change {
             id: item.id.clone(),
-            was_read: item.read,
-        })
-        .collect()
-}
-
-fn star_changes(state: &Arc<Mutex<UiState>>, ids: &[String], starred: bool) -> Vec<StarChange> {
-    let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    state
-        .lock()
-        .unwrap()
-        .items
-        .iter()
-        .filter(|item| ids.contains(item.id.as_str()) && item.starred != starred)
-        .map(|item| StarChange {
-            id: item.id.clone(),
-            was_starred: item.starred,
+            was: flag.get(item),
         })
         .collect()
 }
 
 fn record_undo(state: &Arc<Mutex<UiState>>, action: UndoAction) {
-    if action.is_empty() {
+    if action.changes.is_empty() {
         return;
     }
     let mut state = state.lock().unwrap();
@@ -2580,10 +2512,16 @@ fn undo_last(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>>) {
         ui.set_status("Nothing to undo.".into());
         return;
     };
-    let result = match &action {
-        UndoAction::Read(changes) => restore_read(ui, store, state, changes),
-        UndoAction::Starred(changes) => restore_starred(ui, store, state, changes),
+    let (on, off): (Vec<&Change>, Vec<&Change>) =
+        action.changes.iter().partition(|change| change.was);
+    let ids = |changes: Vec<&Change>| -> Vec<String> {
+        changes
+            .into_iter()
+            .map(|change| change.id.clone())
+            .collect()
     };
+    let result = set_items_flag(ui, store, state, action.flag, &ids(on), true)
+        .and_then(|()| set_items_flag(ui, store, state, action.flag, &ids(off), false));
     match result {
         Ok(()) => {
             let remaining = state.lock().unwrap().undo.len();
@@ -2593,7 +2531,11 @@ fn undo_last(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>>) {
                 ""
             };
             ui.set_status(
-                format!("Undid last change for {} article(s).{hint}", action.len()).into(),
+                format!(
+                    "Undid last change for {} article(s).{hint}",
+                    action.changes.len()
+                )
+                .into(),
             );
         }
         Err(error) => {
@@ -2603,181 +2545,88 @@ fn undo_last(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>>) {
     }
 }
 
-fn restore_read(
+fn mark_selected(
     ui: &MainWindow,
     store: &Arc<Store>,
     state: &Arc<Mutex<UiState>>,
-    changes: &[ReadChange],
-) -> Result<(), String> {
-    let mut read = Vec::new();
-    let mut unread = Vec::new();
-    for change in changes {
-        if change.was_read {
-            read.push(change.id.clone());
-        } else {
-            unread.push(change.id.clone());
-        }
-    }
-    set_items_read(ui, store, state, &read, true)?;
-    set_items_read(ui, store, state, &unread, false)?;
-    Ok(())
-}
-
-fn restore_starred(
-    ui: &MainWindow,
-    store: &Arc<Store>,
-    state: &Arc<Mutex<UiState>>,
-    changes: &[StarChange],
-) -> Result<(), String> {
-    let mut starred = Vec::new();
-    let mut unstarred = Vec::new();
-    for change in changes {
-        if change.was_starred {
-            starred.push(change.id.clone());
-        } else {
-            unstarred.push(change.id.clone());
-        }
-    }
-    set_items_starred(store, state, &starred, true)?;
-    set_items_starred(store, state, &unstarred, false)?;
-    adjust_starred(ui, starred.len() as i32 - unstarred.len() as i32);
-    sync_article_rows(ui, state);
-    schedule_push(ui, store, state);
-    Ok(())
-}
-
-fn mark_selected_read(
-    ui: &MainWindow,
-    store: &Arc<Store>,
-    state: &Arc<Mutex<UiState>>,
-    read: bool,
+    flag: Flag,
+    value: bool,
 ) {
-    let ids = selected_ids(state);
-    if ids.is_empty() {
-        return;
-    }
-    let changes = read_changes(state, &ids, read);
+    let changes = flag_changes(state, &selected_ids(state), flag, value);
     if changes.is_empty() {
         return;
     }
-    let changed_ids: Vec<String> = changes.iter().map(|change| change.id.clone()).collect();
-    if let Err(error) = set_items_read(ui, store, state, &changed_ids, read) {
+    let ids: Vec<String> = changes.iter().map(|change| change.id.clone()).collect();
+    if let Err(error) = set_items_flag(ui, store, state, flag, &ids, value) {
         ui.set_status(format!("Update failed: {error}").into());
         return;
     }
-    record_undo(state, UndoAction::Read(changes));
-    ui.set_status(
-        format!(
-            "Marked {} article(s) {} (queued) — Ctrl+Z to undo",
-            changed_ids.len(),
-            if read { "read" } else { "unread" }
-        )
-        .into(),
-    );
-}
-
-fn set_items_read(
-    ui: &MainWindow,
-    store: &Arc<Store>,
-    state: &Arc<Mutex<UiState>>,
-    ids: &[String],
-    read: bool,
-) -> Result<(), String> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let mut deltas: HashMap<String, i32> = HashMap::new();
-    let mut starred_unread_delta = 0;
-    {
-        let state = state.lock().unwrap();
-        for item in &state.items {
-            if id_set.contains(item.id.as_str()) && item.read != read {
-                *deltas.entry(item.feed_id.clone()).or_default() += if read { -1 } else { 1 };
-                if item.starred {
-                    starred_unread_delta += if read { -1 } else { 1 };
-                }
-            }
-        }
-    }
-    store
-        .set_read(ids, read)
-        .map_err(|error| error.to_string())?;
-    {
-        let mut state = state.lock().unwrap();
-        for item in &mut state.items {
-            if id_set.contains(item.id.as_str()) {
-                item.read = read;
-            }
-        }
-    }
-    sync_article_rows(ui, state);
-    for (feed_id, delta) in deltas {
-        adjust_unread(ui, &feed_id, delta);
-    }
-    adjust_starred_read(ui, starred_unread_delta);
-    schedule_push(ui, store, state);
-    Ok(())
-}
-
-fn set_items_starred(
-    store: &Arc<Store>,
-    state: &Arc<Mutex<UiState>>,
-    ids: &[String],
-    starred: bool,
-) -> Result<(), String> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    store
-        .set_starred(ids, starred)
-        .map_err(|error| error.to_string())?;
-    let id_set: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let mut state = state.lock().unwrap();
-    for item in &mut state.items {
-        if id_set.contains(item.id.as_str()) {
-            item.starred = starred;
-        }
-    }
-    Ok(())
-}
-
-fn mark_selected_starred(
-    ui: &MainWindow,
-    store: &Arc<Store>,
-    state: &Arc<Mutex<UiState>>,
-    starred: bool,
-) {
-    let ids = selected_ids(state);
-    if ids.is_empty() {
-        return;
-    }
-    let changes = star_changes(state, &ids, starred);
-    if changes.is_empty() {
-        return;
-    }
-    let changed_ids: Vec<String> = changes.iter().map(|change| change.id.clone()).collect();
-    if let Err(error) = set_items_starred(store, state, &changed_ids, starred) {
-        ui.set_status(format!("Update failed: {error}").into());
-        return;
-    }
-    let delta = if starred {
-        changed_ids.len() as i32
-    } else {
-        -(changed_ids.len() as i32)
+    record_undo(state, UndoAction { flag, changes });
+    let count = ids.len();
+    let done = match (flag, value) {
+        (Flag::Read, true) => format!("Marked {count} article(s) read"),
+        (Flag::Read, false) => format!("Marked {count} article(s) unread"),
+        (Flag::Starred, true) => format!("Starred {count} article(s)"),
+        (Flag::Starred, false) => format!("Unstarred {count} article(s)"),
     };
-    adjust_starred(ui, delta);
+    ui.set_status(format!("{done} (queued) — Ctrl+Z to undo").into());
+}
+
+// Sets the flag locally, then updates the list rows and sidebar badges and queues a push.
+fn set_items_flag(
+    ui: &MainWindow,
+    store: &Arc<Store>,
+    state: &Arc<Mutex<UiState>>,
+    flag: Flag,
+    ids: &[String],
+    value: bool,
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let changed = write_flag(store, state, flag, ids, value)?;
     sync_article_rows(ui, state);
-    record_undo(state, UndoAction::Starred(changes));
+    let step = if value { 1 } else { -1 };
+    match flag {
+        Flag::Read => {
+            let mut unread: HashMap<&str, i32> = HashMap::new();
+            for item in &changed {
+                *unread.entry(item.feed_id.as_str()).or_default() -= step;
+            }
+            for (feed_id, delta) in unread {
+                adjust_unread(ui, feed_id, delta);
+            }
+            let starred = changed.iter().filter(|item| item.starred).count() as i32;
+            adjust_starred_read(ui, -step * starred);
+        }
+        Flag::Starred => adjust_starred(ui, step * changed.len() as i32),
+    }
     schedule_push(ui, store, state);
-    ui.set_status(
-        format!(
-            "{} {} article(s) (queued) — Ctrl+Z to undo",
-            if starred { "Starred" } else { "Unstarred" },
-            changed_ids.len()
-        )
-        .into(),
-    );
+    Ok(())
+}
+
+// Writes the flag to the store and the loaded items. Returns the loaded items it changed, as
+// they were before.
+fn write_flag(
+    store: &Store,
+    state: &Arc<Mutex<UiState>>,
+    flag: Flag,
+    ids: &[String],
+    value: bool,
+) -> Result<Vec<ItemSummary>> {
+    match flag {
+        Flag::Read => store.set_read(ids, value)?,
+        Flag::Starred => store.set_starred(ids, value)?,
+    }
+    let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut changed = Vec::new();
+    for item in &mut state.lock().unwrap().items {
+        if ids.contains(item.id.as_str()) && flag.get(item) != value {
+            changed.push(item.clone());
+            flag.set(item, value);
+        }
+    }
+    Ok(changed)
 }
 
 fn selected_ids(state: &Arc<Mutex<UiState>>) -> Vec<String> {
@@ -2887,7 +2736,7 @@ fn open_selected_with(
                 .map(|item| item.id.clone())
                 .collect()
         };
-        if let Err(error) = set_items_read(ui, store, state, &ids, true) {
+        if let Err(error) = set_items_flag(ui, store, state, Flag::Read, &ids, true) {
             ui.set_status(
                 format!("Opened {opened} link(s), but marking read failed: {error}").into(),
             );
@@ -3048,20 +2897,7 @@ fn relative_time(secs: i64) -> String {
     if secs <= 0 {
         return String::new();
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let delta = (now - secs).max(0);
-    if delta < 60 {
-        "now".into()
-    } else if delta < 3_600 {
-        format!("{}m", delta / 60)
-    } else if delta < 86_400 {
-        format!("{}h", delta / 3_600)
-    } else {
-        format!("{}d", delta / 86_400)
-    }
+    short_age(secs, since_epoch().as_secs() as i64)
 }
 
 const READER_FONT_FAMILY: &str = "Nieuwser Reader";
@@ -4107,18 +3943,13 @@ mod undo_tests {
         let state = state_with(vec![summary("a", false, false), summary("b", true, true)]);
         let ids = vec!["a".to_string(), "b".to_string(), "missing".to_string()];
 
-        let changes = read_changes(&state, &ids, true);
-        assert_eq!(changes.len(), 1);
-        assert_eq!(changes[0].id, "a");
-        assert!(!changes[0].was_read);
-        assert!(read_changes(&state, &ids, true).len() == 1);
-        assert!(read_changes(&state, &["b".to_string()], true).is_empty());
-
-        let changes = star_changes(&state, &ids, true);
-        assert_eq!(changes.len(), 1);
-        assert_eq!(changes[0].id, "a");
-        assert!(!changes[0].was_starred);
-        assert!(star_changes(&state, &["b".to_string()], true).is_empty());
+        for flag in [Flag::Read, Flag::Starred] {
+            let changes = flag_changes(&state, &ids, flag, true);
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].id, "a");
+            assert!(!changes[0].was);
+            assert!(flag_changes(&state, &["b".to_string()], flag, true).is_empty());
+        }
     }
 
     #[test]
@@ -4127,18 +3958,18 @@ mod undo_tests {
         for index in 0..UNDO_LIMIT + 5 {
             record_undo(
                 &state,
-                UndoAction::Read(vec![ReadChange {
-                    id: index.to_string(),
-                    was_read: false,
-                }]),
+                UndoAction {
+                    flag: Flag::Read,
+                    changes: vec![Change {
+                        id: index.to_string(),
+                        was: false,
+                    }],
+                },
             );
         }
         let state = state.lock().unwrap();
         assert_eq!(state.undo.len(), UNDO_LIMIT);
-        match state.undo.front().unwrap() {
-            UndoAction::Read(changes) => assert_eq!(changes[0].id, "5"),
-            UndoAction::Starred(_) => panic!("unexpected star action"),
-        }
+        assert_eq!(state.undo.front().unwrap().changes[0].id, "5");
     }
 
     #[test]
@@ -4171,11 +4002,13 @@ mod undo_tests {
             .unwrap();
         let state = state_with(vec![summary("a", false, false)]);
 
-        set_items_starred(&store, &state, &["a".to_string()], true).unwrap();
+        let changed = write_flag(&store, &state, Flag::Starred, &["a".to_string()], true).unwrap();
+        assert_eq!(changed.len(), 1);
+        assert!(!changed[0].starred);
         assert!(store.item("a").unwrap().unwrap().starred);
         assert!(state.lock().unwrap().items[0].starred);
 
-        set_items_starred(&store, &state, &["a".to_string()], false).unwrap();
+        write_flag(&store, &state, Flag::Starred, &["a".to_string()], false).unwrap();
         assert!(!store.item("a").unwrap().unwrap().starred);
         assert!(!state.lock().unwrap().items[0].starred);
     }

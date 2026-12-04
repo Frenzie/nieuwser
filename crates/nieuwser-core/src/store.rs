@@ -58,6 +58,18 @@ pub struct ItemRow {
     pub timestamp_usec: i64,
 }
 
+impl ItemRow {
+    /// The full content, or the summary when the feed sent no content. Empty when the body
+    /// was never fetched or has been evicted.
+    pub fn body_html(&self) -> &str {
+        if self.content_html.trim().is_empty() {
+            &self.summary_html
+        } else {
+            &self.content_html
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpKind {
     Read,
@@ -308,6 +320,19 @@ impl Store {
                 "SELECT auth_token FROM account WHERE id = 1 AND auth_token IS NOT NULL",
                 [],
                 |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// The base URL and auth token, when an account is signed in.
+    pub fn credentials(&self) -> Result<Option<(String, String)>> {
+        let conn = self.conn();
+        Ok(conn
+            .query_row(
+                "SELECT base_url, auth_token FROM account
+                 WHERE id = 1 AND auth_token IS NOT NULL",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?)
     }
@@ -1581,10 +1606,16 @@ mod tests {
             .set_account("https://example.com/api/greader.php", "me")
             .unwrap();
         assert!(store.auth_token().unwrap().is_none());
+        assert!(store.credentials().unwrap().is_none());
         store.set_auth_token(Some("token")).unwrap();
         assert_eq!(store.auth_token().unwrap().as_deref(), Some("token"));
+        assert_eq!(
+            store.credentials().unwrap(),
+            Some(("https://example.com/api/greader.php".into(), "token".into()))
+        );
         store.set_auth_token(None).unwrap();
         assert!(store.auth_token().unwrap().is_none());
+        assert!(store.credentials().unwrap().is_none());
     }
 
     #[test]
