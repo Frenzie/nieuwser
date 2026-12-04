@@ -87,12 +87,12 @@ const UNDO_LIMIT: usize = 20;
 const PREVIEW_HTML_BYTES: usize = 16 * 1024;
 const MIN_WINDOW_WIDTH: f32 = 560.0;
 const MIN_WINDOW_HEIGHT: f32 = 480.0;
-const SHORTCUTS: [(&str, &str, &str); 5] = [
-    ("next", "shortcut_next", "j"),
-    ("prev", "shortcut_prev", "k"),
-    ("read", "shortcut_read", "r"),
-    ("star", "shortcut_star", "f"),
-    ("open", "shortcut_open", "o"),
+const SHORTCUTS: [(ShortcutAction, &str, &str); 5] = [
+    (ShortcutAction::Next, "shortcut_next", "j"),
+    (ShortcutAction::Prev, "shortcut_prev", "k"),
+    (ShortcutAction::Read, "shortcut_read", "r"),
+    (ShortcutAction::Star, "shortcut_star", "f"),
+    (ShortcutAction::Open, "shortcut_open", "o"),
 ];
 
 static IMAGE_FETCH_SLOTS: LazyLock<tokio::sync::Semaphore> =
@@ -122,7 +122,7 @@ fn main() -> Result<()> {
     let ui = MainWindow::new()?;
     apply_window_geometry(&store, &ui);
     apply_shortcuts(&ui, &store);
-    ui.set_article_filter(saved_article_filter(&store).into());
+    ui.set_article_filter(saved_article_filter(&store));
     ui.set_feed_width(saved_length(&store, "feed_width", 260.0).max(160.0));
     ui.set_list_width(saved_length(&store, "list_width", 400.0).max(240.0));
     let state = Arc::new(Mutex::new(UiState {
@@ -447,7 +447,7 @@ fn bind_callbacks(
         let store = store.clone();
         ui.on_set_shortcut(move |action, value| {
             if let Some(ui) = ui_weak.upgrade() {
-                set_shortcut(&store, &ui, action.as_str(), value.as_str());
+                set_shortcut(&store, &ui, action, value.as_str());
             }
         });
     }
@@ -472,9 +472,8 @@ fn bind_callbacks(
         let state = state.clone();
         ui.on_set_article_filter(move |filter| {
             if let Some(ui) = ui_weak.upgrade() {
-                let filter = normalize_article_filter(filter.as_str());
-                ui.set_article_filter(filter.into());
-                let _ = store.set_state("article_filter", filter);
+                ui.set_article_filter(filter);
+                let _ = store.set_state("article_filter", article_filter_name(filter));
                 if let Err(error) = refresh_feeds(&ui, &store, &state) {
                     ui.set_status(format!("Load failed: {error}").into());
                     return;
@@ -492,8 +491,8 @@ fn bind_callbacks(
         let state = state.clone();
         ui.on_return_to_list(move || {
             if let Some(ui) = ui_weak.upgrade() {
-                if ui.get_article_filter() == "all" {
-                    ui.set_compact_page("list".into());
+                if ui.get_article_filter() == ArticleFilter::All {
+                    ui.set_compact_page(CompactPage::List);
                 } else if let Err(error) = load_stream(&ui, &store, &state, ui.get_feed_index()) {
                     ui.set_status(format!("Load failed: {error}").into());
                 }
@@ -570,7 +569,7 @@ fn bind_callbacks(
         ui.on_select_feed(move |index| {
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_article_content_y(0.0);
-                ui.set_compact_page("list".into());
+                ui.set_compact_page(CompactPage::List);
                 ui.set_feed_drawer_open(false);
                 if let Some(folder_id) = folder_at(&state, index) {
                     set_folder_expanded(&ui, &state, &folder_id, true);
@@ -610,7 +609,7 @@ fn bind_callbacks(
                     return;
                 }
                 ui.set_article_index(index);
-                ui.set_compact_page("reader".into());
+                ui.set_compact_page(CompactPage::Reader);
                 sync_article_rows(&ui, &state);
                 let mark_read = !ctrl && !shift;
                 let _ = select_article(&ui, &store, &state, index, mark_read, mark_read);
@@ -1007,24 +1006,28 @@ fn normalize_shortcut(value: &str) -> Option<String> {
     Some(key.to_ascii_lowercase().to_string())
 }
 
-fn normalize_article_filter(value: &str) -> &'static str {
-    match value {
-        "unread" => "unread",
-        "read" => "read",
-        _ => "all",
+// The name the filter is stored under in `sync_state`.
+fn article_filter_name(filter: ArticleFilter) -> &'static str {
+    match filter {
+        ArticleFilter::All => "all",
+        ArticleFilter::Unread => "unread",
+        ArticleFilter::Read => "read",
     }
 }
 
-fn saved_article_filter(store: &Store) -> &'static str {
-    let value = store.state("article_filter").ok().flatten();
-    normalize_article_filter(value.as_deref().unwrap_or("all"))
+fn saved_article_filter(store: &Store) -> ArticleFilter {
+    match store.state("article_filter").ok().flatten().as_deref() {
+        Some("unread") => ArticleFilter::Unread,
+        Some("read") => ArticleFilter::Read,
+        _ => ArticleFilter::All,
+    }
 }
 
-fn article_read_filter(value: &str) -> Option<bool> {
-    match value {
-        "unread" => Some(false),
-        "read" => Some(true),
-        _ => None,
+fn article_read_filter(filter: ArticleFilter) -> Option<bool> {
+    match filter {
+        ArticleFilter::All => None,
+        ArticleFilter::Unread => Some(false),
+        ArticleFilter::Read => Some(true),
     }
 }
 
@@ -1041,17 +1044,17 @@ fn apply_shortcuts(ui: &MainWindow, store: &Store) {
     for (action, key, default) in SHORTCUTS {
         let value = shortcut_value(store, key, default);
         match action {
-            "next" => ui.set_shortcut_next(value.into()),
-            "prev" => ui.set_shortcut_prev(value.into()),
-            "read" => ui.set_shortcut_read(value.into()),
-            "star" => ui.set_shortcut_star(value.into()),
-            "open" => ui.set_shortcut_open(value.into()),
-            _ => {}
+            ShortcutAction::Next => ui.set_shortcut_next(value.into()),
+            ShortcutAction::Prev => ui.set_shortcut_prev(value.into()),
+            ShortcutAction::Read => ui.set_shortcut_read(value.into()),
+            ShortcutAction::Star => ui.set_shortcut_star(value.into()),
+            ShortcutAction::Open => ui.set_shortcut_open(value.into()),
+            ShortcutAction::None => {}
         }
     }
 }
 
-fn set_shortcut(store: &Store, ui: &MainWindow, action: &str, raw_value: &str) {
+fn set_shortcut(store: &Store, ui: &MainWindow, action: ShortcutAction, raw_value: &str) {
     let Some(index) = SHORTCUTS.iter().position(|(name, _, _)| *name == action) else {
         return;
     };
@@ -1152,7 +1155,7 @@ struct SidebarRow {
     folder_id: String,
     count: i64,
     icon_url: Option<String>,
-    kind: &'static str,
+    kind: FeedKind,
     indent: i32,
     collapsed: bool,
     shown: bool,
@@ -1194,7 +1197,7 @@ fn build_sidebar(
             folder_id: String::new(),
             count: total,
             icon_url: None,
-            kind: "all",
+            kind: FeedKind::All,
             indent: 0,
             collapsed: false,
             shown: true,
@@ -1206,7 +1209,7 @@ fn build_sidebar(
             folder_id: String::new(),
             count: starred,
             icon_url: None,
-            kind: "starred",
+            kind: FeedKind::Starred,
             indent: 0,
             collapsed: false,
             shown: true,
@@ -1236,7 +1239,7 @@ fn build_sidebar(
             folder_id: feed.folder_id.clone().unwrap_or_default(),
             count,
             icon_url: feed.icon_url,
-            kind: "feed",
+            kind: FeedKind::Feed,
             indent: 1,
             collapsed: false,
             shown,
@@ -1282,7 +1285,7 @@ fn build_sidebar(
             folder_id: folder_id.clone(),
             count,
             icon_url: None,
-            kind: "folder",
+            kind: FeedKind::Folder,
             indent: 0,
             collapsed: is_collapsed,
             shown: true,
@@ -1332,10 +1335,10 @@ fn set_folder_expanded(
         if row.folder_id.as_str() != folder_id {
             continue;
         }
-        match row.kind.as_str() {
-            "folder" => row.collapsed = !expanded,
-            "feed" => row.shown = expanded,
-            _ => continue,
+        match row.kind {
+            FeedKind::Folder => row.collapsed = !expanded,
+            FeedKind::Feed => row.shown = expanded,
+            FeedKind::All | FeedKind::Starred => continue,
         }
         model.set_row_data(row_index, row);
     }
@@ -1367,7 +1370,7 @@ fn resize_sidebar_titles(ui: &MainWindow) {
         let Some(mut row) = model.row_data(index) else {
             continue;
         };
-        if row.kind.as_str() != "feed" && row.kind.as_str() != "folder" {
+        if !matches!(row.kind, FeedKind::Feed | FeedKind::Folder) {
             continue;
         }
         let title = shorten_title(row.full_title.as_str(), budget);
@@ -1380,7 +1383,7 @@ fn resize_sidebar_titles(ui: &MainWindow) {
 
 fn refresh_feeds(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>>) -> Result<()> {
     let selected = current_stream(state, ui.get_feed_index());
-    let read = article_read_filter(ui.get_article_filter().as_str());
+    let read = article_read_filter(ui.get_article_filter());
     let query = ui.get_search_query();
     let search = Some(query.as_str());
 
@@ -1405,7 +1408,7 @@ fn refresh_feeds(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>
             None => slint::Image::default(),
         };
         let full_title = row.title;
-        let title = if row.kind == "feed" || row.kind == "folder" {
+        let title = if matches!(row.kind, FeedKind::Feed | FeedKind::Folder) {
             shorten_title(&full_title, title_budget)
         } else {
             full_title.clone()
@@ -1418,7 +1421,7 @@ fn refresh_feeds(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>
             folder_id: row.folder_id.into(),
             unread: row.count.clamp(0, i32::MAX as i64) as i32,
             icon,
-            kind: row.kind.into(),
+            kind: row.kind,
             indent: row.indent,
             collapsed: row.collapsed,
             shown: row.shown,
@@ -1542,7 +1545,7 @@ fn view_key(ui: &MainWindow, state: &Arc<Mutex<UiState>>, index: i32) -> Option<
         .cloned()?;
     Some(ViewKey {
         stream,
-        read: article_read_filter(ui.get_article_filter().as_str()),
+        read: article_read_filter(ui.get_article_filter()),
         query: ui.get_search_query().to_string(),
     })
 }
@@ -1572,7 +1575,7 @@ fn load_stream(
     ui.set_has_more_articles(has_more);
     ui.set_article_index(-1);
     update_adjacent_previews(ui, store, state, -1);
-    ui.set_compact_page("list".into());
+    ui.set_compact_page(CompactPage::List);
     ui.set_reader_title("".into());
     ui.set_reader_meta("".into());
     let rows = make_reader_rows("", "", Vec::new());
@@ -1672,10 +1675,10 @@ fn same_article_row(a: &ArticleRow, b: &ArticleRow) -> bool {
 
 // Keep feed, folder, and "All items" badges in sync without re-reading feeds.
 fn filtered_read_delta(ui: &MainWindow, unread_delta: i32) -> i32 {
-    match ui.get_article_filter().as_str() {
-        "unread" => unread_delta,
-        "read" => -unread_delta,
-        _ => 0,
+    match ui.get_article_filter() {
+        ArticleFilter::Unread => unread_delta,
+        ArticleFilter::Read => -unread_delta,
+        ArticleFilter::All => 0,
     }
 }
 
@@ -1687,7 +1690,7 @@ fn adjust_unread(ui: &MainWindow, feed_id: &str, unread_delta: i32) {
     let model = ui.get_feeds();
     let folder_id = (0..model.row_count()).find_map(|index| {
         let row = model.row_data(index)?;
-        (row.id.as_str() == feed_id && row.kind.as_str() == "feed")
+        (row.id.as_str() == feed_id && row.kind == FeedKind::Feed)
             .then(|| row.folder_id.to_string())
     });
     for index in 0..model.row_count() {
@@ -1696,8 +1699,8 @@ fn adjust_unread(ui: &MainWindow, feed_id: &str, unread_delta: i32) {
         };
         let in_folder = !row.folder_id.is_empty()
             && folder_id.as_deref() == Some(row.folder_id.as_str())
-            && row.kind.as_str() == "folder";
-        if row.id.as_str() == "all" || row.id.as_str() == feed_id || in_folder {
+            && row.kind == FeedKind::Folder;
+        if row.kind == FeedKind::All || row.id.as_str() == feed_id || in_folder {
             row.unread = (row.unread + delta).max(0);
             model.set_row_data(index, row);
         }
@@ -1713,7 +1716,7 @@ fn adjust_starred(ui: &MainWindow, delta: i32) {
         let Some(mut row) = model.row_data(index) else {
             continue;
         };
-        if row.id.as_str() == "starred" {
+        if row.kind == FeedKind::Starred {
             row.unread = (row.unread + delta).max(0);
             model.set_row_data(index, row);
         }
@@ -2121,14 +2124,19 @@ fn text_chunks(text: &str) -> Vec<String> {
 
 fn to_reader_block(block: Block, image: Option<slint::Image>) -> ReaderBlock {
     let kind = match block.kind {
-        BlockKind::Heading(level) => format!("h{level}"),
-        BlockKind::Paragraph => "p".into(),
-        BlockKind::ListItem { .. } => "li".into(),
-        BlockKind::Quote => "quote".into(),
-        BlockKind::Code => "code".into(),
-        BlockKind::Rule => "rule".into(),
-        BlockKind::Image => "image".into(),
-        BlockKind::Table => "table".into(),
+        BlockKind::Heading(1) => ReaderKind::H1,
+        BlockKind::Heading(2) => ReaderKind::H2,
+        BlockKind::Heading(3) => ReaderKind::H3,
+        BlockKind::Heading(4) => ReaderKind::H4,
+        BlockKind::Heading(5) => ReaderKind::H5,
+        BlockKind::Heading(_) => ReaderKind::H6,
+        BlockKind::Paragraph => ReaderKind::P,
+        BlockKind::ListItem { .. } => ReaderKind::Li,
+        BlockKind::Quote => ReaderKind::Quote,
+        BlockKind::Code => ReaderKind::Code,
+        BlockKind::Rule => ReaderKind::Rule,
+        BlockKind::Image => ReaderKind::Image,
+        BlockKind::Table => ReaderKind::Table,
     };
     let text = if block.kind == BlockKind::Image {
         StyledText::from_markdown(&block.text)
@@ -2159,7 +2167,7 @@ fn to_reader_block(block: Block, image: Option<slint::Image>) -> ReaderBlock {
     let source = block.url.unwrap_or_default();
     let has_image = image.is_some();
     ReaderBlock {
-        kind: kind.into(),
+        kind,
         label: block.label.into(),
         text,
         chunks: ModelRc::new(VecModel::from(chunks)),
@@ -2220,9 +2228,9 @@ fn spawn_reader_images(
     }
 }
 
-fn text_reader_block(kind: &str, text: &str) -> ReaderBlock {
+fn text_reader_block(kind: ReaderKind, text: &str) -> ReaderBlock {
     ReaderBlock {
-        kind: kind.into(),
+        kind,
         label: text.into(),
         text: StyledText::default(),
         chunks: ModelRc::new(VecModel::from(Vec::<StyledText>::new())),
@@ -2237,14 +2245,17 @@ fn make_reader_rows(title: &str, meta: &str, content: Vec<ReaderBlock>) -> Vec<R
     let mut rows = Vec::with_capacity(content.len() + 3);
     if title.is_empty() {
         if content.is_empty() {
-            rows.push(text_reader_block("empty", "Select an article to read."));
+            rows.push(text_reader_block(
+                ReaderKind::Empty,
+                "Select an article to read.",
+            ));
         }
     } else {
-        rows.push(text_reader_block("title", title));
+        rows.push(text_reader_block(ReaderKind::Title, title));
         if !meta.is_empty() {
-            rows.push(text_reader_block("meta", meta));
+            rows.push(text_reader_block(ReaderKind::Meta, meta));
         }
-        rows.push(text_reader_block("rule", ""));
+        rows.push(text_reader_block(ReaderKind::Rule, ""));
     }
     rows.extend(content);
     rows
@@ -2252,7 +2263,7 @@ fn make_reader_rows(title: &str, meta: &str, content: Vec<ReaderBlock>) -> Vec<R
 
 fn set_reader_message(ui: &MainWindow, message: &str) {
     let block = ReaderBlock {
-        kind: "p".into(),
+        kind: ReaderKind::P,
         label: "".into(),
         text: StyledText::from_plain_text(message),
         chunks: ModelRc::new(VecModel::from(Vec::<StyledText>::new())),
@@ -2310,7 +2321,7 @@ fn move_article(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>>
         (current + delta).clamp(0, len - 1)
     };
     ui.set_article_index(next);
-    ui.set_compact_page("reader".into());
+    ui.set_compact_page(CompactPage::Reader);
     ui.invoke_reveal_article(next);
     apply_selection(state, next, false, false);
     sync_article_rows(ui, state);
@@ -3237,7 +3248,7 @@ mod reader_layout_tests {
         ui.window().set_size(slint::PhysicalSize::new(1000, 800));
 
         let mut blocks: Vec<ReaderBlock> = vec![ReaderBlock {
-            kind: "image".into(),
+            kind: ReaderKind::Image,
             label: "Image".into(),
             text: StyledText::default(),
             chunks: ModelRc::new(VecModel::from(Vec::<StyledText>::new())),
@@ -3251,7 +3262,7 @@ mod reader_layout_tests {
                 "Paragraph {index}: Lorem ipsum dolor sit amet, consectetur adipiscing elit."
             ));
             ReaderBlock {
-                kind: "p".into(),
+                kind: ReaderKind::P,
                 label: "".into(),
                 text: text.clone(),
                 chunks: ModelRc::new(VecModel::from(vec![text])),
@@ -3297,10 +3308,10 @@ mod reader_layout_tests {
         let list_after = ui.window().take_snapshot().unwrap();
         assert_ne!(list_before.as_bytes(), list_after.as_bytes());
         ui.window().set_size(slint::PhysicalSize::new(600, 700));
-        ui.set_compact_page("list".into());
+        ui.set_compact_page(CompactPage::List);
         slint::platform::update_timers_and_animations();
         let compact_list = ui.window().take_snapshot().unwrap();
-        ui.set_compact_page("reader".into());
+        ui.set_compact_page(CompactPage::Reader);
         slint::platform::update_timers_and_animations();
         let compact_reader = ui.window().take_snapshot().unwrap();
         assert_ne!(compact_list.as_bytes(), compact_reader.as_bytes());
@@ -3371,7 +3382,7 @@ mod reader_layout_tests {
 
         // The regular layout responds even when compact-page still says "list".
         ui.window().set_size(slint::PhysicalSize::new(1000, 800));
-        ui.set_compact_page("list".into());
+        ui.set_compact_page(CompactPage::List);
         ui.set_article_index(50);
         scroll_to_end();
         for _ in 0..3 {
@@ -3434,7 +3445,7 @@ mod reader_layout_tests {
         };
 
         ui.window().set_size(slint::PhysicalSize::new(600, 700));
-        ui.set_compact_page("reader".into());
+        ui.set_compact_page(CompactPage::Reader);
         ui.set_article_index(50);
 
         // Dragging upward over the image at the top scrolls instead of navigating.
@@ -3510,7 +3521,7 @@ mod reader_layout_tests {
         // end. winit gives touch events no sample time, so Slint's native Flickable derived a
         // huge velocity from the near-zero spacing between queued moves.
         ui.window().set_size(slint::PhysicalSize::new(1000, 800));
-        ui.set_compact_page("list".into());
+        ui.set_compact_page(CompactPage::List);
         ui.invoke_scroll_reader(100_000.0);
         let _ = ui.window().take_snapshot();
         use i_slint_core::input::TouchPhase;
@@ -3645,7 +3656,7 @@ mod reader_layout_tests {
         let _guard = init_headless();
         let ui = MainWindow::new().unwrap();
         ui.window().set_size(slint::PhysicalSize::new(1000, 800));
-        ui.set_article_filter("unread".into());
+        ui.set_article_filter(ArticleFilter::Unread);
 
         let store = Arc::new(Store::open_in_memory().unwrap());
         store
@@ -4070,11 +4081,11 @@ mod sidebar_tests {
 
         assert_eq!(rows[0].count, 3);
         assert_eq!(rows[1].count, 1);
-        assert_eq!(rows[2].kind, "folder");
+        assert_eq!(rows[2].kind, FeedKind::Folder);
         assert_eq!(rows[2].count, 2);
         assert_eq!(rows[2].indent, 0);
         assert!(rows[2].collapsed);
-        assert_eq!(rows[3].kind, "feed");
+        assert_eq!(rows[3].kind, FeedKind::Feed);
         assert_eq!(rows[3].indent, 1);
         assert!(!rows[3].shown);
         assert_eq!(rows[4].indent, 0);

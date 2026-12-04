@@ -1,5 +1,17 @@
 import { Button, CheckBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
 
+export enum FeedKind { all, starred, feed, folder }
+
+export enum ReaderKind { p, h1, h2, h3, h4, h5, h6, li, quote, code, table, rule, image, title, meta, empty }
+
+export enum ArticleFilter { all, unread, read }
+
+export enum CompactPage { list, reader }
+
+export enum ShortcutAction { none, next, prev, read, star, open }
+
+enum MenuKind { none, feed, article }
+
 export struct FeedRow {
     id: string,
     title: string,
@@ -8,7 +20,7 @@ export struct FeedRow {
     folder-id: string,
     unread: int,
     icon: image,
-    kind: string,
+    kind: FeedKind,
     indent: int,
     collapsed: bool,
     shown: bool,
@@ -25,7 +37,7 @@ export struct ArticleRow {
 }
 
 export struct ReaderBlock {
-    kind: string,
+    kind: ReaderKind,
     label: string,
     text: styled-text,
     chunks: [styled-text],
@@ -61,19 +73,19 @@ export global Theme {
 // The reader keeps an absolute px scale, independent of the UI's rem base: article text
 // shouldn't shrink when only the interface is scaled.
 component ReaderText inherits StyledText {
-    in property <string> kind;
-    default-font-size: kind == "h1" ? 31px
-        : kind == "h2" ? 24px
-        : kind == "h3" ? 20px
-        : kind == "h4" || kind == "h5" || kind == "h6" ? 18px
-        : kind == "code" ? 14px
-        : kind == "table" ? 12px
-        : kind == "image" ? 12px
+    in property <ReaderKind> kind;
+    default-font-size: kind == ReaderKind.h1 ? 31px
+        : kind == ReaderKind.h2 ? 24px
+        : kind == ReaderKind.h3 ? 20px
+        : kind == ReaderKind.h4 || kind == ReaderKind.h5 || kind == ReaderKind.h6 ? 18px
+        : kind == ReaderKind.code ? 14px
+        : kind == ReaderKind.table ? 12px
+        : kind == ReaderKind.image ? 12px
         : 17px;
-    default-color: kind == "quote" ? Theme.text-muted
-        : kind == "image" ? Theme.text-muted
+    default-color: kind == ReaderKind.quote ? Theme.text-muted
+        : kind == ReaderKind.image ? Theme.text-muted
         : Theme.text;
-    default-font-family: kind == "code" || kind == "table" ? "monospace" : "Nieuwser Reader";
+    default-font-family: kind == ReaderKind.code || kind == ReaderKind.table ? "monospace" : "Nieuwser Reader";
     link-color: Theme.accent;
     horizontal-stretch: 1;
 }
@@ -435,19 +447,19 @@ component FeedSidebar inherits Rectangle {
             accessible-role: list;
             for feed[i] in root.feeds : Rectangle {
                 clip: true;
-                height: feed.shown ? (feed.kind == "folder" ? 32px : 38px) : 0px;
+                height: feed.shown ? (feed.kind == FeedKind.folder ? 32px : 38px) : 0px;
                 border-radius: 6px;
                 background: i == root.selected-index ? Theme.feed-selected : transparent;
                 accessible-role: list-item;
                 accessible-label: feed.title
-                    + (feed.kind == "folder" ? " folder" : "")
+                    + (feed.kind == FeedKind.folder ? " folder" : "")
                     + (feed.unread > 0 ? ", " + feed.unread + " unread" : "");
                 accessible-enabled: root.interactive;
                 accessible-item-index: i;
                 accessible-item-count: root.feeds.length;
                 accessible-item-selected: i == root.selected-index;
-                accessible-expandable: feed.kind == "folder";
-                accessible-expanded: feed.kind != "folder" || !feed.collapsed;
+                accessible-expandable: feed.kind == FeedKind.folder;
+                accessible-expanded: feed.kind != FeedKind.folder || !feed.collapsed;
                 accessible-action-default => {
                     if (root.interactive) {
                         root.select-feed(i);
@@ -467,7 +479,7 @@ component FeedSidebar inherits Rectangle {
                         width: feed.indent * 8px;
                     }
 
-                    if feed.kind == "feed" : Image {
+                    if feed.kind == FeedKind.feed : Image {
                         source: feed.icon;
                         width: 16px;
                         height: 16px;
@@ -475,7 +487,7 @@ component FeedSidebar inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    if feed.kind == "folder" : Text {
+                    if feed.kind == FeedKind.folder : Text {
                         text: feed.collapsed ? "▸" : "▾";
                         color: Theme.text-faint;
                         font-size: 0.733rem;
@@ -486,9 +498,9 @@ component FeedSidebar inherits Rectangle {
                         text: feed.title;
                         overflow: elide;
                         horizontal-stretch: 1;
-                        font-size: feed.kind == "folder" ? 0.8rem : 0.867rem;
-                        font-weight: feed.kind == "folder" ? 600 : 400;
-                        color: feed.kind == "folder" ? Theme.text-muted : Theme.text;
+                        font-size: feed.kind == FeedKind.folder ? 0.8rem : 0.867rem;
+                        font-weight: feed.kind == FeedKind.folder ? 600 : 400;
+                        color: feed.kind == FeedKind.folder ? Theme.text-muted : Theme.text;
                         vertical-alignment: center;
                     }
 
@@ -516,7 +528,7 @@ component FeedSidebar inherits Rectangle {
                     }
                 }
 
-                if feed.kind == "folder" : TouchArea {
+                if feed.kind == FeedKind.folder : TouchArea {
                     x: 8px;
                     y: (parent.height - 20px) / 2;
                     width: 14px;
@@ -549,9 +561,9 @@ export component MainWindow inherits Window {
     in-out property <length> feed-width: 260px;
     in-out property <length> list-width: 400px;
     private property <bool> compact: false;
-    in-out property <string> compact-page: "list";
+    in-out property <CompactPage> compact-page: CompactPage.list;
     in-out property <bool> feed-drawer-open: false;
-    private property <bool> reader-active: !root.compact || root.compact-page == "reader";
+    private property <bool> reader-active: !root.compact || root.compact-page == CompactPage.reader;
     private property <int> nav-presses: 0;
     private property <bool> nav-up: false;
     private property <length> reader-swipe-x: 0px;
@@ -582,13 +594,13 @@ export component MainWindow inherits Window {
     property <length> max-list-width: root.width - root.feed-width - 340px < 240px ? 240px : root.width - root.feed-width - 340px;
     property <length> menu-x;
     property <length> menu-y;
-    property <int> menu-kind: 0;
+    property <MenuKind> menu-kind: MenuKind.none;
     property <bool> menu-open: false;
 
-    public function open-menu(kind: int, pointer-x: length, pointer-y: length) {
+    public function open-menu(kind: MenuKind, pointer-x: length, pointer-y: length) {
         root.menu-kind = kind;
         root.menu-x = pointer-x > root.width - 220px ? root.width - 220px : pointer-x;
-        let menu-height = root.menu-kind == 1 ? 72px
+        let menu-height = root.menu-kind == MenuKind.feed ? 72px
             : 210px + (root.open-with-command != "" ? 30px : 0px);
         root.menu-y = pointer-y > root.height - menu-height - 20px ? root.height - menu-height - 20px : pointer-y;
         root.menu-open = true;
@@ -618,7 +630,7 @@ export component MainWindow inherits Window {
     in property <bool> syncing: false;
     in-out property <bool> mark-read-on-open: true;
     in-out property <bool> mark-read-on-open-browser: true;
-    in-out property <string> article-filter: "all";
+    in-out property <ArticleFilter> article-filter: ArticleFilter.all;
     in-out property <length> article-content-y: 0px;
     private property <length> article-row-height: 64px;
     in-out property <length> reader-content-y: 0px;
@@ -647,7 +659,7 @@ export component MainWindow inherits Window {
     in-out property <string> shortcuts-status;
     private property <bool> mark-all-confirm-open: false;
     private property <bool> shortcuts-open: false;
-    private property <string> capturing-shortcut;
+    private property <ShortcutAction> capturing-shortcut;
     private property <length> shortcuts-dialog-width: min(560px, root.width - 32px);
     private property <length> shortcuts-dialog-height: min(640px, root.height - 32px);
 
@@ -658,7 +670,7 @@ export component MainWindow inherits Window {
     callback set-mark-read-on-open(bool);
     callback set-mark-read-on-open-browser(bool);
     callback set-dark-mode(bool);
-    callback set-shortcut(string, string);
+    callback set-shortcut(ShortcutAction, string);
     callback reset-shortcuts();
     callback next-article();
     callback prev-article();
@@ -677,7 +689,7 @@ export component MainWindow inherits Window {
     callback move-list-selection(int);
     callback load-more();
     callback search(string);
-    callback set-article-filter(string);
+    callback set-article-filter(ArticleFilter);
     callback return-to-list();
     callback open-link(string);
     callback toggle-read();
@@ -745,35 +757,35 @@ export component MainWindow inherits Window {
         }
     }
 
-    function reader-space-before(kind: string) -> length {
-        if (kind == "h1" || kind == "h2" || kind == "h3"
-            || kind == "h4" || kind == "h5" || kind == "h6") {
+    function reader-space-before(kind: ReaderKind) -> length {
+        if (kind == ReaderKind.h1 || kind == ReaderKind.h2 || kind == ReaderKind.h3
+            || kind == ReaderKind.h4 || kind == ReaderKind.h5 || kind == ReaderKind.h6) {
             return 18px;
         }
-        if (kind == "rule") {
+        if (kind == ReaderKind.rule) {
             return 24px;
         }
-        if (kind == "image" || kind == "code" || kind == "table") {
+        if (kind == ReaderKind.image || kind == ReaderKind.code || kind == ReaderKind.table) {
             return 16px;
         }
         return 0px;
     }
 
-    function reader-space-after(kind: string) -> length {
-        if (kind == "title") {
+    function reader-space-after(kind: ReaderKind) -> length {
+        if (kind == ReaderKind.title) {
             return 4px;
         }
-        if (kind == "meta") {
+        if (kind == ReaderKind.meta) {
             return 18px;
         }
-        if (kind == "h1" || kind == "h2" || kind == "h3"
-            || kind == "h4" || kind == "h5" || kind == "h6") {
+        if (kind == ReaderKind.h1 || kind == ReaderKind.h2 || kind == ReaderKind.h3
+            || kind == ReaderKind.h4 || kind == ReaderKind.h5 || kind == ReaderKind.h6) {
             return 6px;
         }
-        if (kind == "li") {
+        if (kind == ReaderKind.li) {
             return 6px;
         }
-        if (kind == "rule" || kind == "image" || kind == "code" || kind == "table") {
+        if (kind == ReaderKind.rule || kind == ReaderKind.image || kind == ReaderKind.code || kind == ReaderKind.table) {
             return 20px;
         }
         return 14px;
@@ -815,7 +827,7 @@ export component MainWindow inherits Window {
         root.settings-open = false;
         root.settings-password = "";
         root.settings-status = "";
-        root.capturing-shortcut = "";
+        root.capturing-shortcut = ShortcutAction.none;
         root.shortcuts-status = "";
         root.shortcuts-open = true;
         shortcuts-help.focus();
@@ -823,7 +835,7 @@ export component MainWindow inherits Window {
 
     public function close-shortcuts() {
         root.shortcuts-open = false;
-        root.capturing-shortcut = "";
+        root.capturing-shortcut = ShortcutAction.none;
         root.shortcuts-status = "";
         main-focus.focus();
     }
@@ -879,7 +891,7 @@ export component MainWindow inherits Window {
             } else if (root.compact && root.feed-drawer-open && event.text == Key.Escape) {
                 root.feed-drawer-open = false;
                 accept
-            } else if (root.compact && root.compact-page == "reader" && event.text == Key.Escape) {
+            } else if (root.compact && root.compact-page == CompactPage.reader && event.text == Key.Escape) {
                 root.return-to-list();
                 accept
             } else if (event.text == Key.PageDown) {
@@ -904,13 +916,13 @@ export component MainWindow inherits Window {
                 accept
             } else if (event.text == Key.DownArrow && event.modifiers.shift
                 && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
-                && (!root.compact || (root.compact-page == "list" && !root.feed-drawer-open))) {
+                && (!root.compact || (root.compact-page == CompactPage.list && !root.feed-drawer-open))) {
                 root.nav-presses = 0;
                 root.move-list-selection(1);
                 accept
             } else if (event.text == Key.UpArrow && event.modifiers.shift
                 && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
-                && (!root.compact || (root.compact-page == "list" && !root.feed-drawer-open))) {
+                && (!root.compact || (root.compact-page == CompactPage.list && !root.feed-drawer-open))) {
                 root.nav-presses = 0;
                 root.move-list-selection(-1);
                 accept
@@ -922,7 +934,7 @@ export component MainWindow inherits Window {
                 accept
             } else if (event.text == "a" && event.modifiers.control
                 && !event.modifiers.shift && !event.modifiers.alt && !event.modifiers.meta
-                && (!root.compact || (root.compact-page == "list" && !root.feed-drawer-open))) {
+                && (!root.compact || (root.compact-page == CompactPage.list && !root.feed-drawer-open))) {
                 root.select-all();
                 accept
             } else if (event.text == "z" && event.modifiers.control
@@ -1055,7 +1067,7 @@ export component MainWindow inherits Window {
                     root.dismiss-search();
                     root.feed-index = index;
                     root.select-feed(index);
-                    root.compact-page = "list";
+                    root.compact-page = CompactPage.list;
                     root.feed-drawer-open = false;
                 }
                 toggle-folder(index) => {
@@ -1066,11 +1078,11 @@ export component MainWindow inherits Window {
                     root.dismiss-search();
                     root.feed-index = index;
                     root.select-feed(index);
-                    root.open-menu(1, x, y);
+                    root.open-menu(MenuKind.feed, x, y);
                 }
                 context-empty(x, y) => {
                     root.dismiss-search();
-                    root.open-menu(1, x, y);
+                    root.open-menu(MenuKind.feed, x, y);
                 }
                 dismiss-search => {
                     root.dismiss-search();
@@ -1102,7 +1114,7 @@ export component MainWindow inherits Window {
             }
 
             Rectangle {
-                visible: !root.compact || root.compact-page == "list";
+                visible: !root.compact || root.compact-page == CompactPage.list;
                 x: root.compact ? 0px : root.feed-width + 7px;
                 width: root.compact ? parent.width : root.list-width;
                 height: parent.height;
@@ -1117,7 +1129,7 @@ export component MainWindow inherits Window {
                             root.dismiss-search();
                         }
                         if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
-                            root.open-menu(2, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            root.open-menu(MenuKind.article, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
                     }
                 }
@@ -1153,18 +1165,18 @@ export component MainWindow inherits Window {
                         }
                         FilterChip {
                             label: "All";
-                            selected: root.article-filter == "all";
-                            clicked => { root.set-article-filter("all"); }
+                            selected: root.article-filter == ArticleFilter.all;
+                            clicked => { root.set-article-filter(ArticleFilter.all); }
                         }
                         FilterChip {
                             label: "Unread";
-                            selected: root.article-filter == "unread";
-                            clicked => { root.set-article-filter("unread"); }
+                            selected: root.article-filter == ArticleFilter.unread;
+                            clicked => { root.set-article-filter(ArticleFilter.unread); }
                         }
                         FilterChip {
                             label: "Read";
-                            selected: root.article-filter == "read";
-                            clicked => { root.set-article-filter("read"); }
+                            selected: root.article-filter == ArticleFilter.read;
+                            clicked => { root.set-article-filter(ArticleFilter.read); }
                         }
                     }
 
@@ -1254,7 +1266,7 @@ export component MainWindow inherits Window {
                                     }
                                     if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
                                         root.context-article(i);
-                                        root.open-menu(2, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                        root.open-menu(MenuKind.article, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                                     } else if (event.button == PointerEventButton.middle && event.kind == PointerEventKind.down) {
                                         root.select-article(i, false, false);
                                         root.open-selection();
@@ -1301,7 +1313,7 @@ export component MainWindow inherits Window {
             }
 
             Rectangle {
-                visible: !root.compact || root.compact-page == "reader";
+                visible: !root.compact || root.compact-page == CompactPage.reader;
                 x: root.compact ? 0px : root.feed-width + root.list-width + 14px;
                 width: root.compact ? parent.width : parent.width - root.feed-width - root.list-width - 14px;
                 height: parent.height;
@@ -1515,7 +1527,7 @@ export component MainWindow inherits Window {
                                 padding-top: root.reader-space-before(block.kind);
                                 padding-bottom: root.reader-space-after(block.kind);
 
-                                if block.kind == "title" : Text {
+                                if block.kind == ReaderKind.title : Text {
                                     text: block.label;
                                     font-family: "Nieuwser Reader";
                                     font-size: 30px;
@@ -1525,7 +1537,7 @@ export component MainWindow inherits Window {
                                     wrap: word-wrap;
                                 }
 
-                                if block.kind == "meta" : Text {
+                                if block.kind == ReaderKind.meta : Text {
                                     text: block.label;
                                     font-family: "Nieuwser Reader";
                                     color: Theme.text-muted;
@@ -1536,7 +1548,7 @@ export component MainWindow inherits Window {
                                     width: reader-content.width;
                                 }
 
-                                if block.kind == "empty" : Text {
+                                if block.kind == ReaderKind.empty : Text {
                                     text: block.label;
                                     font-family: "Nieuwser Reader";
                                     color: Theme.text-faint;
@@ -1545,12 +1557,12 @@ export component MainWindow inherits Window {
                                     width: reader-content.width;
                                 }
 
-                                if block.kind == "rule" : Rectangle {
+                                if block.kind == ReaderKind.rule : Rectangle {
                                     height: 1px;
                                     background: Theme.divider;
                                 }
 
-                                if block.kind == "image" : Rectangle {
+                                if block.kind == ReaderKind.image : Rectangle {
                                     background: Theme.block;
                                     border-radius: 6px;
                                     VerticalLayout {
@@ -1581,7 +1593,7 @@ export component MainWindow inherits Window {
                                     }
                                 }
 
-                                if block.kind == "code" || block.kind == "table" : Rectangle {
+                                if block.kind == ReaderKind.code || block.kind == ReaderKind.table : Rectangle {
                                     background: Theme.block;
                                     border-radius: 6px;
                                     VerticalLayout {
@@ -1605,14 +1617,14 @@ export component MainWindow inherits Window {
                                     }
                                 }
 
-                                if block.kind != "rule" && block.kind != "image" && block.kind != "code"
-                                    && block.kind != "table" && block.kind != "title"
-                                    && block.kind != "meta" && block.kind != "empty" : HorizontalLayout {
+                                if block.kind != ReaderKind.rule && block.kind != ReaderKind.image && block.kind != ReaderKind.code
+                                    && block.kind != ReaderKind.table && block.kind != ReaderKind.title
+                                    && block.kind != ReaderKind.meta && block.kind != ReaderKind.empty : HorizontalLayout {
                                     padding-left: block.indent * 18px;
-                                    padding-right: block.kind == "quote" ? 8px : 0px;
-                                    spacing: block.kind == "quote" ? 12px : 8px;
+                                    padding-right: block.kind == ReaderKind.quote ? 8px : 0px;
+                                    spacing: block.kind == ReaderKind.quote ? 12px : 8px;
 
-                                    if block.kind == "quote" : Rectangle {
+                                    if block.kind == ReaderKind.quote : Rectangle {
                                         width: 3px;
                                         background: Theme.border;
                                     }
@@ -1635,7 +1647,7 @@ export component MainWindow inherits Window {
                                             // explicit width reports its unwrapped preferred width, so the
                                             // chunks overflow the reading column. Wrap widths stay explicit.
                                             width: reader-content.width - 20px - block.indent * 18px
-                                                - (block.kind == "quote" ? 23px : 0px)
+                                                - (block.kind == ReaderKind.quote ? 23px : 0px)
                                                 - (block.label != "" ? 38px : 0px);
                                             link-clicked(link) => {
                                                 root.dismiss-search();
@@ -1754,7 +1766,7 @@ export component MainWindow inherits Window {
                 root.dismiss-search();
                 root.feed-index = index;
                 root.select-feed(index);
-                root.compact-page = "list";
+                root.compact-page = CompactPage.list;
                 root.feed-drawer-open = false;
             }
             toggle-folder(index) => {
@@ -1765,11 +1777,11 @@ export component MainWindow inherits Window {
                 root.dismiss-search();
                 root.feed-index = index;
                 root.select-feed(index);
-                root.open-menu(1, x, y);
+                root.open-menu(MenuKind.feed, x, y);
             }
             context-empty(x, y) => {
                 root.dismiss-search();
-                root.open-menu(1, x, y);
+                root.open-menu(MenuKind.feed, x, y);
             }
             dismiss-search => {
                 root.dismiss-search();
@@ -1792,7 +1804,7 @@ export component MainWindow inherits Window {
                 Rectangle { width: root.menu-x; }
                 Rectangle {
                     width: 210px;
-                    height: root.menu-kind == 1 ? 72px
+                    height: root.menu-kind == MenuKind.feed ? 72px
                         : 210px + (root.open-with-command != "" ? 30px : 0px);
                     background: Theme.surface;
                     border-width: 1px;
@@ -1803,7 +1815,7 @@ export component MainWindow inherits Window {
                     MenuButton {
                         x: 4px; y: 4px; width: parent.width - 8px; height: 30px;
                         text: "Mark all as read";
-                        visible: root.menu-kind == 1;
+                        visible: root.menu-kind == MenuKind.feed;
                         activated => {
                             root.open-mark-all-confirm();
                         }
@@ -1811,7 +1823,7 @@ export component MainWindow inherits Window {
                     MenuButton {
                         x: 4px; y: 36px; width: parent.width - 8px; height: 30px;
                         text: "Refresh";
-                        visible: root.menu-kind == 1;
+                        visible: root.menu-kind == MenuKind.feed;
                         activated => {
                             root.menu-open = false;
                             root.refresh();
@@ -1822,7 +1834,7 @@ export component MainWindow inherits Window {
                     MenuButton {
                         x: 4px; y: 4px; width: parent.width - 8px; height: 30px;
                         text: "Open in browser";
-                        visible: root.menu-kind == 2;
+                        visible: root.menu-kind == MenuKind.article;
                         activated => {
                             root.menu-open = false;
                             root.open-selection();
@@ -1831,7 +1843,7 @@ export component MainWindow inherits Window {
                     MenuButton {
                         x: 4px; y: 4px + open-with-row; width: parent.width - 8px; height: 30px;
                         text: "Open with " + root.open-with-program;
-                        visible: root.menu-kind == 2 && root.open-with-command != "";
+                        visible: root.menu-kind == MenuKind.article && root.open-with-command != "";
                         activated => {
                             root.menu-open = false;
                             root.open-selection-with();
@@ -1840,17 +1852,17 @@ export component MainWindow inherits Window {
                     MenuButton {
                         x: 4px; y: 36px + open-with-row; width: parent.width - 8px; height: 30px;
                         text: "Copy link";
-                        visible: root.menu-kind == 2;
+                        visible: root.menu-kind == MenuKind.article;
                         activated => {
                             root.menu-open = false;
                             root.copy-selection-links();
                         }
                     }
-                    Rectangle { x: 4px; y: 68px + open-with-row; width: parent.width - 8px; height: 1px; background: Theme.border; visible: root.menu-kind == 2; }
+                    Rectangle { x: 4px; y: 68px + open-with-row; width: parent.width - 8px; height: 1px; background: Theme.border; visible: root.menu-kind == MenuKind.article; }
                     MenuButton {
                         x: 4px; y: 71px + open-with-row; width: parent.width - 8px; height: 30px;
                         text: "Mark as read";
-                        visible: root.menu-kind == 2;
+                        visible: root.menu-kind == MenuKind.article;
                         activated => {
                             root.menu-open = false;
                             root.set-selection-read(true);
@@ -1859,17 +1871,17 @@ export component MainWindow inherits Window {
                     MenuButton {
                         x: 4px; y: 103px + open-with-row; width: parent.width - 8px; height: 30px;
                         text: "Mark as unread";
-                        visible: root.menu-kind == 2;
+                        visible: root.menu-kind == MenuKind.article;
                         activated => {
                             root.menu-open = false;
                             root.set-selection-read(false);
                         }
                     }
-                    Rectangle { x: 4px; y: 135px + open-with-row; width: parent.width - 8px; height: 1px; background: Theme.border; visible: root.menu-kind == 2; }
+                    Rectangle { x: 4px; y: 135px + open-with-row; width: parent.width - 8px; height: 1px; background: Theme.border; visible: root.menu-kind == MenuKind.article; }
                     MenuButton {
                         x: 4px; y: 138px + open-with-row; width: parent.width - 8px; height: 30px;
                         text: "Add star";
-                        visible: root.menu-kind == 2;
+                        visible: root.menu-kind == MenuKind.article;
                         activated => {
                             root.menu-open = false;
                             root.set-selection-starred(true);
@@ -1878,7 +1890,7 @@ export component MainWindow inherits Window {
                     MenuButton {
                         x: 4px; y: 170px + open-with-row; width: parent.width - 8px; height: 30px;
                         text: "Remove star";
-                        visible: root.menu-kind == 2;
+                        visible: root.menu-kind == MenuKind.article;
                         activated => {
                             root.menu-open = false;
                             root.set-selection-starred(false);
@@ -2152,13 +2164,13 @@ export component MainWindow inherits Window {
         height: root.height;
 
         key-pressed(event) => {
-            if (root.capturing-shortcut != "") {
+            if (root.capturing-shortcut != ShortcutAction.none) {
                 if (event.text == Key.Escape) {
-                    root.capturing-shortcut = "";
+                    root.capturing-shortcut = ShortcutAction.none;
                     accept
                 } else if (event.text != "" && !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta) {
                     root.set-shortcut(root.capturing-shortcut, event.text);
-                    root.capturing-shortcut = "";
+                    root.capturing-shortcut = ShortcutAction.none;
                     accept
                 } else {
                     reject
@@ -2225,45 +2237,45 @@ export component MainWindow inherits Window {
                             ShortcutRow {
                                 label: "Next article";
                                 key-text: root.shortcut-next;
-                                capturing: root.capturing-shortcut == "next";
+                                capturing: root.capturing-shortcut == ShortcutAction.next;
                                 edit => {
-                                    root.capturing-shortcut = "next";
+                                    root.capturing-shortcut = ShortcutAction.next;
                                     root.shortcuts-status = "";
                                 }
                             }
                             ShortcutRow {
                                 label: "Previous article";
                                 key-text: root.shortcut-prev;
-                                capturing: root.capturing-shortcut == "prev";
+                                capturing: root.capturing-shortcut == ShortcutAction.prev;
                                 edit => {
-                                    root.capturing-shortcut = "prev";
+                                    root.capturing-shortcut = ShortcutAction.prev;
                                     root.shortcuts-status = "";
                                 }
                             }
                             ShortcutRow {
                                 label: "Mark read / unread";
                                 key-text: root.shortcut-read;
-                                capturing: root.capturing-shortcut == "read";
+                                capturing: root.capturing-shortcut == ShortcutAction.read;
                                 edit => {
-                                    root.capturing-shortcut = "read";
+                                    root.capturing-shortcut = ShortcutAction.read;
                                     root.shortcuts-status = "";
                                 }
                             }
                             ShortcutRow {
                                 label: "Star / unstar";
                                 key-text: root.shortcut-star;
-                                capturing: root.capturing-shortcut == "star";
+                                capturing: root.capturing-shortcut == ShortcutAction.star;
                                 edit => {
-                                    root.capturing-shortcut = "star";
+                                    root.capturing-shortcut = ShortcutAction.star;
                                     root.shortcuts-status = "";
                                 }
                             }
                             ShortcutRow {
                                 label: "Open in browser";
                                 key-text: root.shortcut-open;
-                                capturing: root.capturing-shortcut == "open";
+                                capturing: root.capturing-shortcut == ShortcutAction.open;
                                 edit => {
-                                    root.capturing-shortcut = "open";
+                                    root.capturing-shortcut = ShortcutAction.open;
                                     root.shortcuts-status = "";
                                 }
                             }
