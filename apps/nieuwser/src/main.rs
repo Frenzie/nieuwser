@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use nieuwser_core::media::fetch_image;
 use nieuwser_core::models::Stream;
-use nieuwser_core::reader::{Block, BlockKind, html_to_blocks, html_to_text};
+use nieuwser_core::reader::{Block, BlockKind, html_to_blocks, html_to_text, is_web_url};
 use nieuwser_core::store::ItemSummary;
 use nieuwser_core::{Client, Store, SyncEngine, SyncReport};
 use slint::{ComponentHandle, Model, ModelRc, StyledText, VecModel};
@@ -2652,7 +2652,7 @@ fn selected_links(state: &Arc<Mutex<UiState>>) -> Vec<String> {
         .iter()
         .filter(|item| state.selected.contains(&item.id))
         .filter_map(|item| item.href.as_deref())
-        .filter(|href| !href.trim().is_empty())
+        .filter(|href| is_web_url(href))
         .filter(|href| seen.insert(href.to_string()))
         .map(ToString::to_string)
         .collect()

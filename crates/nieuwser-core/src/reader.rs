@@ -448,6 +448,12 @@ fn escape_url(url: &str) -> String {
         .replace('>', "%3E")
 }
 
+/// Whether `raw` is an absolute `http` or `https` URL, the only kind safe to hand to a browser
+/// or an external program.
+pub fn is_web_url(raw: &str) -> bool {
+    Url::parse(raw).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
 fn resolve_url(raw: &str, base: Option<&Url>, allow_mailto: bool) -> Option<String> {
     let raw = raw.trim();
     if raw.is_empty() || raw.starts_with('#') {
@@ -635,6 +641,15 @@ mod tests {
         assert_eq!(blocks[0].label, "1.");
         assert_eq!(blocks[1].text, "Second");
         assert_eq!(blocks[2].text, "[Mail](<mailto:me@example.com>)");
+    }
+
+    #[test]
+    fn recognizes_web_urls() {
+        assert!(is_web_url("https://example.com/a?b=1&c=2"));
+        assert!(is_web_url("http://example.com"));
+        for unsafe_link in ["file:///etc/passwd", "--script=x", "example.com", ""] {
+            assert!(!is_web_url(unsafe_link), "{unsafe_link}");
+        }
     }
 
     #[test]
