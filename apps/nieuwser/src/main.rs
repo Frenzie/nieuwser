@@ -1480,7 +1480,10 @@ fn remember_image(url: &str, max_size: u32, image: slint::Image) -> slint::Image
     })
 }
 
-fn decode_image(data: &[u8], max_size: u32) -> Option<(Vec<u8>, u32, u32)> {
+type PixelBuffer = slint::SharedPixelBuffer<slint::Rgba8Pixel>;
+
+// Runs off the UI thread, so the pixel buffer is built here rather than copied there.
+fn decode_image(data: &[u8], max_size: u32) -> Option<PixelBuffer> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
         .with_guessed_format()
         .ok()?;
@@ -1497,20 +1500,10 @@ fn decode_image(data: &[u8], max_size: u32) -> Option<(Vec<u8>, u32, u32)> {
     };
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
-    Some((rgba.into_raw(), width, height))
+    Some(PixelBuffer::clone_from_slice(&rgba, width, height))
 }
 
-fn image_from_rgba(data: Vec<u8>, width: u32, height: u32) -> slint::Image {
-    let buffer =
-        slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&data, width, height);
-    slint::Image::from_rgba8(buffer)
-}
-
-async fn decoded_image(
-    store: Arc<Store>,
-    url: String,
-    max_size: u32,
-) -> Option<(Vec<u8>, u32, u32)> {
+async fn decoded_image(store: Arc<Store>, url: String, max_size: u32) -> Option<PixelBuffer> {
     let data = fetch_image(&store, &url).await.ok()?;
     tokio::task::spawn_blocking(move || decode_image(&data, max_size))
         .await
@@ -1539,10 +1532,10 @@ fn spawn_icon_fetch(
         let _ = slint::invoke_from_event_loop(move || {
             state.lock().unwrap().pending_icons.remove(&url);
             let Some(ui) = ui_weak.upgrade() else { return };
-            let Some((data, width, height)) = decoded else {
+            let Some(buffer) = decoded else {
                 return;
             };
-            let image = remember_image(&url, ICON_IMAGE_SIZE, image_from_rgba(data, width, height));
+            let image = remember_image(&url, ICON_IMAGE_SIZE, slint::Image::from_rgba8(buffer));
             let model = ui.get_feeds();
             for index in 0..model.row_count() {
                 let Some(mut row) = model.row_data(index) else {
@@ -2227,14 +2220,11 @@ fn spawn_reader_images(
             let _ = slint::invoke_from_event_loop(move || {
                 state.lock().unwrap().pending_media.remove(&url);
                 let Some(ui) = ui_weak.upgrade() else { return };
-                let Some((data, width, height)) = decoded else {
+                let Some(buffer) = decoded else {
                     return;
                 };
-                let image = remember_image(
-                    &url,
-                    READER_IMAGE_SIZE,
-                    image_from_rgba(data, width, height),
-                );
+                let image =
+                    remember_image(&url, READER_IMAGE_SIZE, slint::Image::from_rgba8(buffer));
                 let model = ui.get_reader_blocks();
                 for index in 0..model.row_count() {
                     let Some(mut row) = model.row_data(index) else {
@@ -3294,7 +3284,7 @@ mod reader_layout_tests {
             chunks: ModelRc::new(VecModel::from(Vec::<StyledText>::new())),
             indent: 0,
             source: "".into(),
-            image: image_from_rgba(vec![255, 0, 0, 255], 1, 1),
+            image: slint::Image::from_rgba8(PixelBuffer::clone_from_slice(&[255, 0, 0, 255], 1, 1)),
             has_image: true,
         }];
         blocks.extend((0..300).map(|index| {
