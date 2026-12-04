@@ -185,6 +185,7 @@ impl Store {
             CREATE INDEX IF NOT EXISTS items_feed_time ON items(feed_id, timestamp_usec DESC);
             CREATE INDEX IF NOT EXISTS items_time ON items(timestamp_usec DESC);
             CREATE INDEX IF NOT EXISTS items_unread ON items(read, timestamp_usec DESC);
+            CREATE INDEX IF NOT EXISTS items_feed_read ON items(feed_id, read);
 
             CREATE TABLE IF NOT EXISTS outbox (
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
