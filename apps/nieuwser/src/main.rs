@@ -2296,8 +2296,9 @@ fn open_external(url: &str) -> std::io::Result<()> {
     };
     #[cfg(target_os = "windows")]
     let mut command = {
-        let mut command = std::process::Command::new("cmd");
-        command.args(["/C", "start", "", url]);
+        // Not `cmd /C start`: cmd would treat `&` in the URL as a command separator.
+        let mut command = std::process::Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]);
         command
     };
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
