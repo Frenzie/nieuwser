@@ -229,10 +229,39 @@ Blockers and required work:
 7. **Background sync.** The 15-minute `slint::Timer` only runs while the activity is alive. Sync
    on launch/resume first; real background sync needs WorkManager or a foreground service.
 
+Notes from Flectar Mail (read on 2026-12-08, not built here): a Slint 1.19 app that ships on
+Android, <https://github.com/flectar/mail>. It is AGPL-3.0, so take the approach, not the code.
+
+- **Host crate.** Its Android build is a separate `cdylib` crate (`platform/android`) that depends
+  on the app as a library and alone pulls in `jni`, `backend-android-activity-06`, and
+  `renderer-skia`. That keeps Android dependencies out of the desktop build and is a tidier form
+  of blocker 2: the app crate only gains an `rlib` with `run()`.
+- **`cargo apk` is enough to start.** Flectar uses a Gradle project with its own `NativeActivity`
+  subclass because Java calls back into Rust (OAuth, notifications). Such an activity must call
+  `System.loadLibrary` itself or those callbacks fail with `UnsatisfiedLinkError`. Nieuwser needs
+  this only once it adds WorkManager sync or share intents.
+- **Safe area.** `Window.safe-area-insets` (built into Slint 1.19) must be subtracted on all four
+  sides or content sits under the status and gesture bars; the compact breakpoint should use the
+  inset-adjusted width.
+- **Back.** Since Slint 1.18 the Android backend delivers Back as `Key.Back` and finishes the
+  activity when no element accepts it. Handle it in the main key handler with the same chain as
+  `Esc` (drawer, dialogs, compact reader → list) and reject it at the top level so Android leaves
+  the app. A key needs a focused element, which a phone may lack after a tap; Flectar patched the
+  backend to send Back as a window close request instead, so check that focus survives taps.
+- **On-screen keyboard.** `Window.virtual-keyboard-position`/`-size` exist; the login and
+  settings dialogs must keep their buttons reachable while the keyboard is open.
+- **Cleartext HTTP.** The policy for self-hosted servers (blocker 6) goes in a
+  `network_security_config.xml` referenced from the manifest; trusting user-installed
+  certificates there also covers self-signed HTTPS.
+- **Known Slint 1.19 bugs.** The Android backend hits a `todo!()` on pointer scroll (mouse wheel
+  or touchpad, e.g. a Chromebook or DeX; Slint #14494, fixed by PR #14495), and flings do not
+  start when the system reduces motion, which Battery Saver also triggers (Slint PR #13630).
+  Check whether the Slint version in use has both fixed before carrying patches.
+
 Resume checklist: install the `aarch64-linux-android` (and optionally `x86_64-linux-android`)
 targets plus NDK/SDK/JDK; add the Slint feature and library target; gate `arboard`; pass the
-Android data path; add the link-opening JNI shim; relax the size constraints; build an APK; then
-add an Android job to CI.
+Android data path; add the link-opening JNI shim; relax the size constraints; apply the safe-area
+insets; handle Back; build an APK; then add an Android job to CI.
 
 Effort estimate: a launching APK with the current UI is roughly half a day to a day once the SDK
 is installed; a usable mobile build is a few days; production background sync, signing, lifecycle
