@@ -76,18 +76,23 @@ export global Theme {
     out property <color> star: #c49a23;
 }
 
+export global ReaderStyle {
+    // Multiplies the article's type and the width of its column.
+    in-out property <float> zoom: 1.0;
+}
+
 // The reader keeps an absolute px scale, independent of the UI's rem base: article text
-// shouldn't shrink when only the interface is scaled.
+// shouldn't shrink when only the interface is scaled. It has its own zoom instead.
 component ReaderText inherits StyledText {
     in property <ReaderKind> kind;
-    default-font-size: kind == ReaderKind.h1 ? 31px
+    default-font-size: ReaderStyle.zoom * (kind == ReaderKind.h1 ? 31px
         : kind == ReaderKind.h2 ? 24px
         : kind == ReaderKind.h3 ? 20px
         : kind == ReaderKind.h4 || kind == ReaderKind.h5 || kind == ReaderKind.h6 ? 18px
         : kind == ReaderKind.code ? 14px
         : kind == ReaderKind.table ? 12px
         : kind == ReaderKind.image ? 12px
-        : 17px;
+        : 17px);
     default-color: kind == ReaderKind.quote ? Theme.text-muted
         : kind == ReaderKind.image ? Theme.text-muted
         : Theme.text;
@@ -738,6 +743,7 @@ export component MainWindow inherits Window {
     in-out property <ColorMode> color-mode: ColorMode.system;
     // The interface text size step: 0 is smaller, 1 the default, 4 the largest.
     in-out property <int> text-size: 1;
+    in-out property <float> reader-zoom <=> ReaderStyle.zoom;
     in-out property <length> feed-width: 260px;
     in-out property <length> list-width: 400px;
     private property <bool> compact: false;
@@ -861,6 +867,7 @@ export component MainWindow inherits Window {
     callback set-mark-read-on-open-browser(bool);
     callback set-color-mode(ColorMode);
     callback set-text-size(int);
+    callback set-reader-zoom(float);
     callback set-shortcut(ShortcutAction, string);
     callback reset-shortcuts();
     callback next-article();
@@ -947,6 +954,16 @@ export component MainWindow inherits Window {
         reader-scroll.content-y = Math.min(0px, Math.max(
             reader-scroll.content-y + delta,
             reader-scroll.height - reader-scroll.content-height));
+    }
+
+    // Steps the reader zoom by 10%, or resets it when `step` is 0.
+    function zoom-reader(step: int) {
+        let zoom = step == 0 ? 1.0
+            : Math.max(0.5, Math.min(3.0, Math.round(root.reader-zoom * 10 + step) / 10));
+        root.reader-fling-step = 0.0;
+        root.set-reader-zoom(zoom);
+        // The content just changed height; keep the scroll position inside it.
+        root.scroll-reader(0px);
     }
 
     public function scroll-reader-to-top() {
@@ -1134,6 +1151,10 @@ export component MainWindow inherits Window {
                 accept
             } else if (event.text == Key.UpArrow) {
                 root.nav-press(true, 64px);
+                accept
+            } else if (event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta
+                && (event.text == "+" || event.text == "=" || event.text == "-" || event.text == "0")) {
+                root.zoom-reader(event.text == "0" ? 0 : event.text == "-" ? -1 : 1);
                 accept
             } else if (event.text == "a" && event.modifiers.control
                 && !event.modifiers.shift && !event.modifiers.alt && !event.modifiers.meta
@@ -1717,7 +1738,7 @@ export component MainWindow inherits Window {
                             content-width: self.width;
 
                             reader-content := VerticalLayout {
-                                width: Math.min(reader-scroll.width, 640px);
+                                width: Math.min(reader-scroll.width, 640px * root.reader-zoom);
                                 x: (reader-scroll.width - self.width) / 2;
 
                             for block in root.reader-blocks : VerticalLayout {
@@ -1728,7 +1749,7 @@ export component MainWindow inherits Window {
                                 if block.kind == ReaderKind.title : Text {
                                     text: block.label;
                                     font-family: "Nieuwser Reader";
-                                    font-size: 30px;
+                                    font-size: 30px * root.reader-zoom;
                                     font-weight: 700;
                                     letter-spacing: -0.3px;
                                     line-height-factor: 0.75;
@@ -1739,7 +1760,7 @@ export component MainWindow inherits Window {
                                     text: block.label;
                                     font-family: "Nieuwser Reader";
                                     color: Theme.text-muted;
-                                    font-size: 13px;
+                                    font-size: 13px * root.reader-zoom;
                                     letter-spacing: 0.2px;
                                     line-height-factor: 0.9;
                                     wrap: word-wrap;
@@ -1750,7 +1771,7 @@ export component MainWindow inherits Window {
                                     text: block.label;
                                     font-family: "Nieuwser Reader";
                                     color: Theme.text-faint;
-                                    font-size: 13px;
+                                    font-size: 13px * root.reader-zoom;
                                     wrap: word-wrap;
                                     width: reader-content.width;
                                 }
@@ -1829,9 +1850,9 @@ export component MainWindow inherits Window {
 
                                     if block.label != "" : Text {
                                         text: block.label;
-                                        width: 30px;
+                                        width: 30px * root.reader-zoom;
                                         color: Theme.text-muted;
-                                        font-size: 1rem;
+                                        font-size: 15px * root.reader-zoom;
                                         vertical-alignment: top;
                                     }
 
@@ -1846,7 +1867,7 @@ export component MainWindow inherits Window {
                                             // chunks overflow the reading column. Wrap widths stay explicit.
                                             width: reader-content.width - 20px - block.indent * 18px
                                                 - (block.kind == ReaderKind.quote ? 23px : 0px)
-                                                - (block.label != "" ? 38px : 0px);
+                                                - (block.label != "" ? 8px + 30px * root.reader-zoom : 0px);
                                             link-clicked(link) => {
                                                 root.dismiss-search();
                                                 root.open-link(link);
@@ -2533,6 +2554,7 @@ export component MainWindow inherits Window {
                                 HorizontalLayout { Text { text: "Space / Shift+Space"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll by page; ×3 at edges for next / previous"; color: Theme.text-muted; font-size: 0.8rem; } }
                                 HorizontalLayout { Text { text: "Swipe ↑ / ↓"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Next / previous at reader end (compact)"; color: Theme.text-muted; font-size: 0.8rem; } }
                                 HorizontalLayout { Text { text: "Swipe →"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Back to article list (compact reader)"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Ctrl + / − / 0"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Zoom the article in / out / reset"; color: Theme.text-muted; font-size: 0.8rem; } }
                                 HorizontalLayout { Text { text: "Home / End"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Reader start / end"; color: Theme.text-muted; font-size: 0.8rem; } }
                                 HorizontalLayout { Text { text: "Ctrl+O"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open in browser"; color: Theme.text-muted; font-size: 0.8rem; } }
                                 HorizontalLayout { Text { text: "Shift+O"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open with the configured program"; color: Theme.text-muted; font-size: 0.8rem; } }

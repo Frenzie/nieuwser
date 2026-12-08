@@ -143,7 +143,10 @@ with that one value (body 1rem, secondary 0.733–0.867rem, headings 1.333–1.4
 boxes that hold text (dialogs, filter chips, count and key columns) are sized in rem or from
 their label so they grow with it. The reader is
 deliberately excluded: `ReaderText` and the reader title/meta keep absolute `px` so article text
-doesn't change when only the interface is scaled.
+doesn't change when only the interface is scaled. The reader has its own zoom instead
+(`ReaderStyle.zoom`, 50–300% in 10% steps, stored as `reader_zoom`): `Ctrl` with `+`/`-`/`0`
+zooms in, out, and resets, scaling the article's type and the 640 px column together so the line
+length in characters stays the same.
 
 Links open with the system browser. A second, configurable command is available for everything
 else — `mpv` by default, for video/audio links that a browser would stream poorly. It is a

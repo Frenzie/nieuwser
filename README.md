@@ -43,6 +43,7 @@ The surrounding feed list is illustrative demo data.
   swipe right to return to the list.
 - Mark all read asks for confirmation before queueing the server action; it cannot be undone
   from Nieuwser.
+- Article zoom with `Ctrl` + `+`/`-`/`0`, remembered between launches.
 - Interface text size setting (five steps), separate from the article text.
 - Customizable command keys for next/previous, read, star, and open-in-browser via
   Settings → Keyboard shortcuts.

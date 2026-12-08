@@ -171,6 +171,7 @@ fn main() -> Result<()> {
     );
     ui.set_color_mode(saved_color_mode(&store));
     ui.set_text_size(saved_text_size(&store));
+    ui.set_reader_zoom(saved_length(&store, "reader_zoom", 1.0).clamp(0.5, 3.0));
     let has_token = store.auth_token()?.is_some();
     if !has_token {
         ui.set_settings_open(true);
@@ -461,6 +462,18 @@ fn bind_callbacks(
                 if let Err(error) = store.set_state("color_mode", color_mode_name(mode)) {
                     ui.set_status(format!("Settings failed: {error}").into());
                 }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let store = store.clone();
+        ui.on_set_reader_zoom(move |zoom| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_reader_zoom(zoom);
+                let _ = store.set_state("reader_zoom", &format!("{zoom:.1}"));
+                ui.set_status(format!("Article zoom {:.0}%", zoom * 100.0).into());
             }
         });
     }
@@ -3960,6 +3973,84 @@ mod reader_layout_tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn control_plus_minus_and_zero_zoom_the_article() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1200, 800));
+        let blocks: Vec<ReaderBlock> = (0..60)
+            .map(|index| {
+                let text = StyledText::from_plain_text(&format!(
+                    "Paragraph {index}: Lorem ipsum dolor sit amet, consectetur adipiscing elit."
+                ));
+                ReaderBlock {
+                    kind: ReaderKind::P,
+                    label: "".into(),
+                    text: text.clone(),
+                    chunks: ModelRc::new(VecModel::from(vec![text])),
+                    indent: 0,
+                    source: "".into(),
+                    image: slint::Image::default(),
+                    has_image: false,
+                }
+            })
+            .collect();
+        let rows = make_reader_rows("An article", "Example feed", blocks);
+        ui.set_reader_blocks(ModelRc::new(VecModel::from(rows)));
+        ui.on_set_reader_zoom({
+            let ui = ui.as_weak();
+            move |zoom| ui.unwrap().set_reader_zoom(zoom)
+        });
+        ui.show().unwrap();
+        slint::platform::update_timers_and_animations();
+        let _ = ui.window().take_snapshot();
+
+        let press = |text: slint::SharedString| {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+            slint::platform::update_timers_and_animations();
+            let _ = ui.window().take_snapshot();
+        };
+        let end_of_article = || {
+            ui.invoke_scroll_reader(-1_000_000.0);
+            let _ = ui.window().take_snapshot();
+            ui.get_reader_content_y()
+        };
+        let normal_end = end_of_article();
+
+        let control: slint::SharedString = slint::platform::Key::Control.into();
+        ui.window()
+            .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+                text: control.clone(),
+            });
+        press("+".into());
+        press("=".into());
+        assert!((ui.get_reader_zoom() - 1.2).abs() < 0.001);
+        let zoomed_end = end_of_article();
+        assert!(
+            zoomed_end < normal_end,
+            "larger text makes a longer article"
+        );
+
+        // Zooming out from the end must not leave the reader scrolled past its content.
+        press("0".into());
+        assert_eq!(ui.get_reader_zoom(), 1.0);
+        assert!(ui.get_reader_content_y() >= normal_end - 1.0);
+
+        for _ in 0..10 {
+            press("-".into());
+        }
+        assert_eq!(ui.get_reader_zoom(), 0.5, "zoom stops at its lower bound");
+        ui.window()
+            .dispatch_event(slint::platform::WindowEvent::KeyReleased { text: control });
+
+        // Without Control the same keys leave the zoom alone.
+        press("+".into());
+        assert_eq!(ui.get_reader_zoom(), 0.5);
     }
 
     // Drives the real callback end to end: a bogus program must surface an error status and
