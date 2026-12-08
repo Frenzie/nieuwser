@@ -1,4 +1,6 @@
 import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
+import { VirtualKeyboard, VirtualKeyboardHandler } from "virtual_keyboard.slint";
+export { VirtualKeyboardHandler }
 
 export enum FeedKind { all, starred, feed, folder }
 
@@ -1088,6 +1090,10 @@ export component MainWindow inherits Window {
     in-out property <string> search-query;
 
     in-out property <bool> settings-open;
+    // Set on devices without a keyboard: text fields then bring up one on the screen.
+    in property <bool> on-screen-keyboard;
+    private property <length> keyboard-inset:
+        keyboard.visible ? keyboard.height : 0px;
     in-out property <string> settings-url;
     in-out property <string> settings-email;
     in-out property <string> settings-password;
@@ -2566,9 +2572,9 @@ export component MainWindow inherits Window {
         Rectangle {
             // Dialog sizes are in rem so their text still fits at a larger interface text size.
             width: min(30.667rem, root.width - 24px);
-            height: min(max(600px, 40rem), root.height - 24px);
+            height: min(max(600px, 40rem), root.height - 24px - root.keyboard-inset);
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: (parent.height - root.keyboard-inset - self.height) / 2;
             background: Theme.surface;
             border-radius: 10px;
             border-width: 1px;
@@ -2579,6 +2585,16 @@ export component MainWindow inherits Window {
                 width: parent.width;
                 height: parent.height;
                 horizontal-scrollbar-policy: always-off;
+
+                // Scrolls a field that got the focus to where the on-screen keyboard, which
+                // is about to shorten the dialog, will not cover it.
+                function reveal(field-y: length) {
+                    if (root.on-screen-keyboard) {
+                        self.content-y = min(0px, max(48px - field-y,
+                            min(max(600px, 40rem), root.height - 24px - keyboard.height)
+                                - self.content-height));
+                    }
+                }
 
                 VerticalLayout {
                 width: settings-scroll.visible-width - 14px;
@@ -2659,6 +2675,11 @@ export component MainWindow inherits Window {
                 LineEdit {
                     text <=> root.open-with-command;
                     placeholder-text: "mpv --force-window=yes {}";
+                    changed has-focus => {
+                        if (self.has-focus) {
+                            settings-scroll.reveal(self.y);
+                        }
+                    }
                     edited => { root.set-open-with-command(self.text); }
                 }
 
@@ -2671,6 +2692,11 @@ export component MainWindow inherits Window {
                 LineEdit {
                     text <=> root.settings-url;
                     placeholder-text: "https://freshrss.example.net";
+                    changed has-focus => {
+                        if (self.has-focus) {
+                            settings-scroll.reveal(self.y);
+                        }
+                    }
                     accepted(text) => { root.submit-settings(); }
                 }
 
@@ -2683,6 +2709,11 @@ export component MainWindow inherits Window {
                 LineEdit {
                     text <=> root.settings-email;
                     placeholder-text: "admin";
+                    changed has-focus => {
+                        if (self.has-focus) {
+                            settings-scroll.reveal(self.y);
+                        }
+                    }
                     accepted(text) => { root.submit-settings(); }
                 }
 
@@ -2695,6 +2726,11 @@ export component MainWindow inherits Window {
                 LineEdit {
                     text <=> root.settings-password;
                     input-type: password;
+                    changed has-focus => {
+                        if (self.has-focus) {
+                            settings-scroll.reveal(self.y);
+                        }
+                    }
                     accepted(text) => { root.submit-settings(); }
                 }
 
@@ -2917,5 +2953,15 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
+
+    keyboard := VirtualKeyboard {
+        visible: root.on-screen-keyboard && TextInputInterface.text-input-focused;
+        x: 0;
+        y: root.height - self.height;
+        width: root.width;
+        ink: Theme.text;
+        paper: Theme.surface;
+        close => { TextInputInterface.text-input-focused = false; }
     }
 }

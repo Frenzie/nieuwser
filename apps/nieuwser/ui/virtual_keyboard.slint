@@ -1,0 +1,246 @@
+// Copyright © SixtyFPS GmbH <info@slint.dev>
+// SPDX-License-Identifier: MIT
+//
+// The on-screen keyboard of Slint's virtual_keyboard example, adapted for Nieuwser's e-ink
+// build: sized for a narrow portrait screen, without animations, with the app's colours, and
+// with a bottom row for typing addresses. The key icons come from the same example.
+
+export struct KeyModel {
+    key: string,
+    shift-key: string,
+}
+
+component KeyboardKey inherits Rectangle {
+    in property <string> key;
+    in property <image> icon;
+    in property <bool> active;
+    in property <color> ink;
+    in property <color> paper;
+
+    callback key-pressed(/* key */ string);
+
+    private property <bool> inverted: touch.pressed || root.active;
+
+    height: 44px;
+    horizontal-stretch: 1;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: root.ink;
+    background: root.inverted ? root.ink : root.paper;
+
+    if root.key != "" : Text {
+        text: root.key;
+        color: root.inverted ? root.paper : root.ink;
+        font-size: 1.2rem;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+
+    if root.key == "" : Image {
+        source: root.icon;
+        height: 20px;
+        colorize: root.inverted ? root.paper : root.ink;
+    }
+
+    touch := TouchArea {
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.key-pressed(root.key);
+            }
+        }
+    }
+}
+
+export global VirtualKeyboardHandler {
+    in property <[[[KeyModel]]]> default-key-sets: [
+        [
+            [
+                { key: "q", shift-key: "Q" },
+                { key: "w", shift-key: "W" },
+                { key: "e", shift-key: "E" },
+                { key: "r", shift-key: "R" },
+                { key: "t", shift-key: "T" },
+                { key: "y", shift-key: "Y" },
+                { key: "u", shift-key: "U" },
+                { key: "i", shift-key: "I" },
+                { key: "o", shift-key: "O" },
+                { key: "p", shift-key: "P" }
+            ],
+            [
+                { key: "a", shift-key: "A" },
+                { key: "s", shift-key: "S" },
+                { key: "d", shift-key: "D" },
+                { key: "f", shift-key: "F" },
+                { key: "g", shift-key: "G" },
+                { key: "h", shift-key: "H" },
+                { key: "j", shift-key: "J" },
+                { key: "k", shift-key: "K" },
+                { key: "l", shift-key: "L" }
+            ],
+            [
+                { key: "z", shift-key: "Z" },
+                { key: "x", shift-key: "X" },
+                { key: "c", shift-key: "C" },
+                { key: "v", shift-key: "V" },
+                { key: "b", shift-key: "B" },
+                { key: "n", shift-key: "N" },
+                { key: "m", shift-key: "M" }
+            ],
+        ],
+        [
+            [
+                { key: "1", shift-key: "[" },
+                { key: "2", shift-key: "]" },
+                { key: "3", shift-key: "{" },
+                { key: "4", shift-key: "}" },
+                { key: "5", shift-key: "#" },
+                { key: "6", shift-key: "%" },
+                { key: "7", shift-key: "^" },
+                { key: "8", shift-key: "*" },
+                { key: "9", shift-key: "+" },
+                { key: "0", shift-key: "=" }
+            ],
+            [
+                { key: "-", shift-key: "_" },
+                { key: "/", shift-key: "\\" },
+                { key: ":", shift-key: "|" },
+                { key: ";", shift-key: "~" },
+                { key: "(", shift-key: "<" },
+                { key: ")", shift-key: ">" },
+                { key: "€", shift-key: "$" },
+                { key: "&", shift-key: "`" },
+                { key: "@", shift-key: "°" }
+            ],
+            [
+                { key: ",", shift-key: "," },
+                { key: "?", shift-key: "?" },
+                { key: "!", shift-key: "!" },
+                { key: "'", shift-key: "\"" },
+                { key: "_", shift-key: "_" },
+                { key: "+", shift-key: "+" },
+                { key: "=", shift-key: "=" }
+            ],
+        ]
+    ];
+
+    out property <int> current-key-set;
+    out property <[[KeyModel]]> keys: default-key-sets[self.current-key-set];
+
+    callback key_pressed(/* key */ string);
+
+    public function switch-keyboard() {
+        self.current-key-set = self.current-key-set == 0 ? 1 : 0;
+    }
+}
+
+export component VirtualKeyboard inherits Rectangle {
+    in property <color> ink: #000000;
+    in property <color> paper: #ffffff;
+    private property <bool> shift;
+
+    callback close();
+
+    background: root.paper;
+    height: layout.preferred-height;
+
+    // Taps between the keys must not reach what is underneath.
+    TouchArea { }
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: root.ink;
+    }
+
+    layout := VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+
+        for row[index] in VirtualKeyboardHandler.keys : HorizontalLayout {
+            spacing: 4px;
+
+            if index == 2 : KeyboardKey {
+                icon: @image-url("icons/key-shift.svg");
+                active: root.shift;
+                ink: root.ink;
+                paper: root.paper;
+                horizontal-stretch: 1.5;
+                key-pressed => { root.shift = !root.shift; }
+            }
+
+            for km in row : KeyboardKey {
+                key: root.shift ? km.shift-key : km.key;
+                ink: root.ink;
+                paper: root.paper;
+                key-pressed(key) => {
+                    VirtualKeyboardHandler.key-pressed(key);
+                    root.shift = false;
+                }
+            }
+
+            if index == 1 : KeyboardKey {
+                icon: @image-url("icons/key-return.svg");
+                ink: root.ink;
+                paper: root.paper;
+                horizontal-stretch: 1.5;
+                key-pressed => { VirtualKeyboardHandler.key-pressed(Key.Return); }
+            }
+
+            if index == 2 : KeyboardKey {
+                icon: @image-url("icons/key-backspace.svg");
+                ink: root.ink;
+                paper: root.paper;
+                horizontal-stretch: 1.5;
+                key-pressed => { VirtualKeyboardHandler.key-pressed(Key.Backspace); }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 4px;
+
+            KeyboardKey {
+                icon: @image-url("icons/key-hide.svg");
+                ink: root.ink;
+                paper: root.paper;
+                horizontal-stretch: 1.5;
+                key-pressed => { root.close(); }
+            }
+
+            KeyboardKey {
+                key: VirtualKeyboardHandler.current-key-set == 0 ? "123" : "abc";
+                ink: root.ink;
+                paper: root.paper;
+                horizontal-stretch: 1.5;
+                key-pressed => {
+                    root.shift = false;
+                    VirtualKeyboardHandler.switch-keyboard();
+                }
+            }
+
+            for symbol in ["/", ":"] : KeyboardKey {
+                key: symbol;
+                ink: root.ink;
+                paper: root.paper;
+                key-pressed(key) => { VirtualKeyboardHandler.key-pressed(key); }
+            }
+
+            KeyboardKey {
+                key: " ";
+                ink: root.ink;
+                paper: root.paper;
+                horizontal-stretch: 4;
+                key-pressed(key) => {
+                    root.shift = false;
+                    VirtualKeyboardHandler.key-pressed(key);
+                }
+            }
+
+            for symbol in [".", "-"] : KeyboardKey {
+                key: symbol;
+                ink: root.ink;
+                paper: root.paper;
+                key-pressed(key) => { VirtualKeyboardHandler.key-pressed(key); }
+            }
+        }
+    }
+}

@@ -57,8 +57,8 @@ The surrounding feed list is illustrative demo data.
 ## Kobo e-readers (experimental)
 
 There is a build that runs on Kobo e-readers in place of the reader's own software. It has
-only run in an emulator so far, not on a real device, and it has no on-screen keyboard yet: to
-use an account, copy a profile directory from the desktop app into `.adds/nieuwser/data`.
+only run in an emulator so far, not on a real device. Text fields bring up an on-screen
+keyboard.
 
 1. Install [NickelMenu](https://github.com/pgaskin/NickelMenu) (it needs firmware 4.6 or
    later, and does not support firmware 5).

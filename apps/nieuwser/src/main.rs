@@ -128,6 +128,8 @@ fn main() -> Result<()> {
         .enable_all()
         .build()?;
     let ui = MainWindow::new()?;
+    connect_on_screen_keyboard(&ui);
+    ui.set_on_screen_keyboard(cfg!(feature = "eink"));
     apply_window_geometry(&store, &ui);
     apply_shortcuts(&ui, &store);
     ui.set_article_filter(saved_article_filter(&store));
@@ -2909,6 +2911,21 @@ fn copy_selected_links(ui: &MainWindow, state: &Arc<Mutex<UiState>>) {
     }
 }
 
+/// Types what is tapped on the on-screen keyboard into the focused text field.
+fn connect_on_screen_keyboard(ui: &MainWindow) {
+    let weak = ui.as_weak();
+    ui.global::<VirtualKeyboardHandler>()
+        .on_key_pressed(move |text| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let pressed = slint::platform::WindowEvent::KeyPressed { text: text.clone() };
+            ui.window().dispatch_event(pressed);
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+        });
+}
+
 // Keep the clipboard alive so X11 keeps serving after this call.
 #[cfg(feature = "desktop")]
 static CLIPBOARD: std::sync::OnceLock<Mutex<Option<arboard::Clipboard>>> =
@@ -3845,6 +3862,35 @@ mod reader_layout_tests {
         ui.set_article_content_y(-200.0 * 64.0);
         settle();
         assert_eq!(calls.get(), 2, "nothing loads once the list is complete");
+    }
+
+    #[test]
+    fn on_screen_keyboard_types_into_the_focused_field() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        connect_on_screen_keyboard(&ui);
+        ui.set_on_screen_keyboard(true);
+        ui.window().set_size(slint::PhysicalSize::new(536, 724));
+        ui.show().unwrap();
+        slint::platform::update_timers_and_animations();
+        let without_keyboard = ui.window().take_snapshot().unwrap();
+
+        // Tapping the search field brings the keyboard up.
+        let position = slint::LogicalPosition::new(250.0, 79.0);
+        let button = slint::platform::PointerEventButton::Left;
+        let window = ui.window();
+        window.dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+        slint::platform::update_timers_and_animations();
+        let with_keyboard = ui.window().take_snapshot().unwrap();
+        assert_ne!(without_keyboard.as_bytes(), with_keyboard.as_bytes());
+
+        let keys = ui.global::<VirtualKeyboardHandler>();
+        for key in ["r", "s", "s", ":", "x"] {
+            keys.invoke_key_pressed(key.into());
+        }
+        keys.invoke_key_pressed(slint::platform::Key::Backspace.into());
+        assert_eq!(ui.get_search_query(), "rss:");
     }
 
     #[test]

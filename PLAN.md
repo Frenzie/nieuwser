@@ -311,6 +311,11 @@ roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds
   and then mirrored per model; `panel.rs` has a table keyed on the model number from
   `/mnt/onboard/.kobo/version` with one row for the Libra 2 and a default.
 - Buttons: power and sleep cover quit, page buttons send PageUp/PageDown, home sends Escape.
+- On-screen keyboard: `ui/virtual_keyboard.slint`, adapted from Slint's `virtual_keyboard`
+  example (MIT). The `on-screen-keyboard` window property, set in the e-ink build, shows it
+  while a text field has the focus; its keys become key events for that field. The settings
+  dialog shrinks above it and scrolls the focused field into view. The text cursor does not
+  blink on e-ink (`cursor_flash_cycle`).
 - Fonts come from `fonts/` next to the binary (`NIEUWSER_FONT_DIR` overrides).
 - `getauxval` is defined in the binary on ARM, because the `kobo` toolchain's glibc lacks it.
 - `packaging/kobo/nieuwser.sh` is the launcher: it stops Nickel, runs the app with its data in
@@ -343,8 +348,8 @@ packaging/kobo/dev.sh off
   in `dev.sh` for a window (`P` is the power button).
 - The scripts need `zstd`, `zip`, `python3`, and QEMU's build dependencies, and take the
   fonts from `/usr/share/fonts/truetype/noto` (`NIEUWSER_FONTS` overrides).
-- There is no on-screen keyboard yet, so the account dialog cannot be filled in on the reader.
-  Until there is one, copy a profile directory from a desktop into `.adds/nieuwser/data`.
+- Typing on the on-screen keyboard was tried here with injected taps: an address into the
+  server field, with shift and the symbols page.
 - The emulated reader makes outbound connections and its firmware has a CA bundle at
   `/etc/ssl/certs/ca-certificates.crt`; a sync from inside it has not been tried.
 
@@ -491,8 +496,8 @@ Kindle (the app runs over the vendor framework):
 - Still needed: no animations or live swipe previews, page-based reader movement instead of
   pixel scrolling, a forced light high-contrast palette, larger touch targets, nothing that
   depends on hover or double-click, and the shortcut editor hidden.
-- Account setup needs an on-screen keyboard or, at first, a config file written from a computer
-  (`nieuwser-cli` already runs on the device for a first sync).
+- The on-screen keyboard has one Latin layout. Signing in from the reader has not been tried
+  against a server.
 - Cap memory: the image cache can reach ~190 MB worst case and the reader cache is
   desktop-sized. Skip Noto Emoji.
 - Test SQLite WAL on the FAT32 user partition and keep the rollback-journal fallback.
@@ -528,8 +533,8 @@ toolchains abort under qemu even for a C hello-world, which says nothing about t
 ### Order of work
 
 1. Done: e-ink platform, Kobo display paths for Mk.7+ and MediaTek, touch and buttons, launcher,
-   emulator workflow.
-2. On-screen keyboard, so an account can be added on the reader.
+   emulator workflow, on-screen keyboard.
+2. Sign in and sync from the emulated reader.
 3. A Libra 2 in hand (or a dump of one for the emulator): confirm the `mxc_epdc_fb` path, the
    touch orientation, the page buttons, and Wi-Fi surviving the launch.
 4. UI profile and memory caps.

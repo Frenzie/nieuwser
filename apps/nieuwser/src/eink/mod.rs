@@ -381,6 +381,11 @@ impl slint::platform::Platform for Platform {
         self.started.elapsed()
     }
 
+    // A blinking cursor would refresh the panel twice a second.
+    fn cursor_flash_cycle(&self) -> Duration {
+        Duration::ZERO
+    }
+
     fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {
         Some(Box::new(Proxy(self.shared.clone())))
     }
