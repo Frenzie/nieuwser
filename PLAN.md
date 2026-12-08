@@ -278,102 +278,222 @@ handling, and device testing are materially more.
 
 ## E-ink (assessed, deferred)
 
-Status: not started; assessed on 2026-10-23 from the code, Slint 1.18.1 sources, FBInk, Plato,
-and KOReader/koreader-base. No e-reader hardware, koxtoolchain, or cross targets are installed
-here, so this is not a verified build.
+Status: no e-ink code exists yet. Assessed on 2026-10-23 and again on 2026-12-08; the second
+pass cross-compiled and ran real binaries under emulation (see "Verified"), and read
+koreader-base and KOReader for the device handling. Nothing has run on an e-reader.
 
-Feasible: yes for Linux-based e-readers (Kobo, Kindle, PocketBook, Cervantes, reMarkable) with a
-custom Slint platform. Android-based e-readers are the easier route: use the Android section and
-let the OS handle refresh. "Swiftly" means low-latency page turns, not animations: partial e-ink
-updates are roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds.
+Feasible: yes for Kobo and Kindle with a custom Slint platform (software renderer into the
+framebuffer, FBInk for refresh, evdev for input). Android-based e-readers remain the easier
+route: use the Android section and let the OS handle refresh. "Swiftly" means low-latency page
+turns, not animations: partial e-ink updates are roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16
+~450 ms; full flashes take seconds.
 
-Already suitable:
+### Verified (2026-12-08)
 
-- `nieuwser-core` is UI-agnostic, native Rust, and has no browser/webview dependency. The compact
-  single-pane layout already fits 6–8" screens.
-- Slint 1.18.1 has a software renderer with dirty-region output, RGB565/RGBA targets, and a
-  `/dev/fb0` display path (`i-slint-backend-linuxkms`, `SLINT_BACKEND_LINUXFB`, software renderer,
-  `SLINT_SCALE_FACTOR`). Our headless UI test already drives the UI through
-  `MinimalSoftwareWindow`.
-- FBInk handles Kobo/Kindle/PocketBook/Cervantes/reMarkable framebuffer quirks and exposes
-  `fbink_refresh_rect` with DU/A2/GL16/GC16 waveform modes plus input scanning; Rust bindings
-  exist (`fbink-sys`, `fbink-rs`). FBInk is GPLv3+, compatible with this GPL-3.0-or-later app.
-- Plato is a native Rust Kobo reader with its own framebuffer/input modules and update modes;
-  KOReader/koreader-base document the device matrix and waveform tuning.
+With the prebuilt koxtoolchain 2026.08 toolchains, Rust 1.100.1, and `qemu-arm-static`:
 
-Blockers and required work:
+- `nieuwser-cli` (core, bundled SQLite, reqwest/rustls with aws-lc) builds for Kobo
+  (`armv7-unknown-linux-gnueabihf`, `kobo` TC) and for pre-5.16.3 Kindles
+  (`armv7-unknown-linux-gnueabi`, `kindlepw2` TC, soft-float ABI). Both run under emulation:
+  they create and query the database and complete an HTTPS request. aws-lc-sys and SQLite
+  cross-compile without extra setup; the ring fallback is not needed.
+- The binaries reference no glibc symbol newer than 2.12, with one exception: Rust's std calls
+  `getauxval` (glibc 2.16), which the `kobo` (2.15) and `kindlepw2` (2.12) sysroots lack, so the
+  link fails until a shim provides it (below). `kobov4`, `kobov5`, and `kindlehf` have it.
+- The real `ui/app.slint` renders from a Kobo-ABI binary with only Slint's software renderer:
+  1072x1448 at scale factor 2 into an 8-bit gray buffer through a custom `TargetPixel`. That
+  binary needs only glibc, libgcc_s, and libdl. With `RepaintBufferType::ReusedBuffer`, moving
+  the list selection repainted a 1032x512 region instead of the screen. A full frame took 4 ms
+  on the x86 host; device speed is unmeasured.
+- At scale factor 2 a 1072 px panel is 536 logical px wide, so the existing `<900 px` compact
+  layout applies by itself and text is a readable size.
+- Without a CA store the HTTP client fails to build ("No CA certificates were loaded from the
+  system"). Pointing `SSL_CERT_FILE` at a PEM bundle works, so the launcher can ship one.
 
-1. **E-ink refresh.** Slint's LinuxFB path only memcpy's into `/dev/fb0`; it never issues the
-   MXCFB/EPDC update ioctls, so Kobo/Kindle panels will not change. Take the dirty region returned
-   by `SoftwareRenderer::render`, blit it, and call FBInk (or the device ioctls) with the right
-   waveform. Prefer partial updates and run a periodic full GC16 to clear ghosting.
-2. **Input.** The LinuxKMS backend's libinput path uses udev (`new_with_udev`, seat0), which
-   e-readers do not run. Add evdev input (or libinput `new_from_path`), identify the touchscreen
-   with FBInk's `fbink_input_scan`, handle rotation/coordinate quirks, and map hardware page
-   buttons.
-3. **UI profile.** A 6" Kobo is ~1072 px wide at scale 1, so the `<900 px` compact breakpoint does
-   not fire; force compact mode. Add a DPI/scale pass (15 px text is tiny at 300 dpi), larger touch
-   targets, no hover/double-click dependence, and an on-screen keyboard for account setup (or
-   provision the token via the CLI/config). Hide the shortcut editor.
-4. **E-ink behavior.** Disable animations and live swipe previews, use page-based reader movement,
-   force a high-contrast light palette, and cap memory: the image cache can reach ~190 MB worst
-   case and the reader cache is desktop-sized. Use Gray8/RGB565 targets, skip Noto Emoji, and
-   bundle a text font (fontique otherwise links fontconfig).
-5. **Build/runtime.** Gate `arboard` (X11 clipboard) and `open_external`; bundle CA roots
-   (`webpki-roots`) because e-readers lack a platform store; test SQLite WAL on FAT32 (or put the
-   DB on ext4) and keep the rollback-journal fallback; there is no window manager, clipboard, or
-   browser.
-6. **Deployment.** Kobo: `/mnt/onboard/.adds/` + KFMon/NickelMenu (which stops Nickel); Kindle:
-   `/mnt/us` + KUAL; PocketBook has InkView quirks. Sync on launch; the 15-minute timer only runs
-   while the app is open.
+Not verified: anything involving a real panel, touch controller, Wi-Fi chip, or vendor
+firmware. The lifecycle notes below are from KOReader's source, not from experiments.
 
-### Cross-compiling with koxtoolchain
+### Targets
 
-koxtoolchain is not Rust: it builds GCC/C toolchains with crosstool-NG. Rust supplies the target
-std; the toolchain supplies the linker, sysroot, and C compiler for bundled C dependencies
-(SQLite, FBInk, TLS). The e-ink platform backend must exist first; cross-compiling the current
-winit/X11 build will link libraries the device does not have.
+| Toolchain | Devices | glibc | Rust target | Notes |
+|---|---|---|---|---|
+| `kobo` | every Kobo before firmware 5 | 2.15 | `armv7-unknown-linux-gnueabihf` | needs the `getauxval` shim; KOReader ships one build from this TC |
+| `kobov5` | Kobo/Tolino on firmware 5.x | 2.35 | same | different install layout and Nickel restart |
+| `kindlepw2` | Kindle PW2 and later, firmware < 5.16.3 | 2.12 | `armv7-unknown-linux-gnueabi` | soft-float ABI; needs the shim |
+| `kindlehf` | any Kindle on firmware >= 5.16.3 | 2.20 | `armv7-unknown-linux-gnueabihf` | detect by `/lib/ld-linux-armhf.so.3` |
 
-Kobo (ARMv7 hard-float), following Plato's proven settings:
+All are 32-bit ARMv7 with NEON (Cortex-A7/A8/A9/A53). `kobov4` (glibc 2.19) is a variant KOReader
+does not ship. Older Kindles (`kindle5`, `kindle`) and PocketBook have glibc 2.5–2.12 and are
+out of scope.
+
+### Architecture
+
+A separate `apps/nieuwser-eink` binary (or an `eink` feature) that reuses `ui/app.slint` and the
+app logic but replaces winit:
+
+- Slint features `std`, `renderer-software`, `compat-1-2`, `unstable-fontique-012` and no
+  backend. Two features that the winit backend normally switches on must be requested from the
+  internal crates at the exact Slint version: `i-slint-core/image-decoders` + `svg` (the embedded
+  SVG icons do not compile without them) and `i-slint-common/fontconfig-dlopen` (otherwise the
+  binary links `libfontconfig.so`, which e-readers lack; with it, a missing library is harmless).
+- Fonts are bundled and registered through `fontique_012::shared_collection()`, and set as the
+  sans-serif and system-ui generic families. There are no system fonts to copy the reader font
+  from.
+- A `Platform` that owns one `MinimalSoftwareWindow(ReusedBuffer)`, sends
+  `WindowEvent::ScaleFactorChanged` (about dpi/150), renders into the mapped framebuffer with a
+  `TargetPixel` for the panel format, and hands each dirty rectangle to FBInk.
+- `arboard`, `directories`, and `open_external` are gated out; the data directory is next to the
+  binary on the user partition.
+
+### Display
+
+Use FBInk (GPLv3+) for refresh rather than the ioctls. KOReader drives the panels itself and
+needs four Kobo paths and five Kindle paths, chosen from a per-model table:
+
+- Kobo: `MXCFB_SEND_UPDATE_V1_NTX` (devices before Mk.7), `MXCFB_SEND_UPDATE_V2` (Mk.7: Clara HD,
+  Forma, Libra, Nia, Libra 2, Clara 2E), `HWTCON_SEND_UPDATE` (MediaTek: Elipsa 2E, Libra Colour,
+  Clara BW/Colour), and sunxi (Elipsa, Sage), where pixels do not go to `/dev/fb0` at all: an ION
+  buffer is passed to `/dev/disp` with `DISP_EINK_UPDATE2`.
+- Kindle: einkfb (K2–K4), mxcfb (Touch–Basic 2), Zelda (Oasis 2/3), Rex (PW4, Basic 3), and
+  MediaTek (PW5 and later, Scribe, Colorsoft).
+
+What a backend must get right, from `ffi/framebuffer_mxcfb.lua` and `platform/kobo/koreader.sh`:
+
+- On Kobo the framebuffer is in whatever state Nickel left it. Save
+  `/sys/class/graphics/fb0/bits_per_pixel` and `rotate`, switch to 8 bpp portrait with FBInk's
+  `fbdepth -d 8 -R UR` (32 bpp BGRA on colour panels), and restore both on exit or Nickel draws
+  wrongly. Kindles are not switched.
+- Stride is `line_length`, not `xres * bytes`. Update rectangles are in panel coordinates, are
+  dropped when a side is 1 px or less (some kernels crash), and are aligned to 16 px on Kobo
+  MediaTek.
+- Waveforms: A2/DU for fast feedback such as the selection highlight, AUTO or GL16 for interface
+  changes, REAGL/GLR16 for a page of text, GC16 with a flash for a full refresh. KOReader promotes
+  every sixth page refresh to a flashing one and merges overlapping queued rectangles.
+- Wait for completion after a full update and before the next GC16/REAGL one. On Libra, Libra 2,
+  Clara 2E, and Nia the wait ioctl is unreliable and KOReader sleeps briefly instead.
+- MediaTek Kindles need `MXCFB_SET_UPDATE_FLAGS_MTK` fast mode at startup or the driver promotes
+  updates to REAGL; colour panels only use their colour waveforms on request.
+
+### Input
+
+- Find devices with FBInk's input scan (`libfbink_input`); KOReader falls back to
+  `/dev/input/event0` (keys) and `event1` (touch) on Kobo and a per-model path on Kindle.
+- Kobo touch has four protocols: standard multitouch slots, "snow" (no slots, lift is
+  `BTN_TOUCH 0`: Clara HD, Forma, Libra, Clara BW/Colour), "phoenix" (lift is
+  `ABS_MT_TOUCH_MAJOR 0`: Aura family, Glo HD, Nia), and single-touch on the oldest models.
+  Coordinates default to swapped axes with X mirrored, with per-model exceptions, and only hold
+  in portrait, which is why the framebuffer is forced to `UR`.
+- Kobo keys: 116 power, 59 (35 on Elipsa) sleep cover, 193/194 page back/forward, 102 home.
+- On Kindle the vendor framework keeps running, so grab the devices with `EVIOCGRAB`. There is
+  no power key event; `lipc-wait-event com.lab126.powerd goingToScreenSaver,outOfScreenSaver,…`
+  reports sleep and wake.
+
+### Lifecycle
+
+These were missing from the first assessment and are most of the work after pixels and touch.
+
+Kobo (the app replaces Nickel while it runs):
+
+- Launch from KFMon or NickelMenu into `/mnt/onboard/.adds/nieuwser/`. The script copies itself
+  to `/tmp`, copies `WIFI_MODULE`, `INTERFACE`, `LANG`, and `NICKEL_HOME` from Nickel's
+  `/proc/<pid>/environ`, runs `sync`, kills Nickel and its helpers (the list is in
+  `platform/kobo/koreader.sh`), and removes `/tmp/nickel-hardware-status`.
+- Wi-Fi: Nickel's connection survives the launch, because only its DHCP client is killed, so the
+  first version can require Wi-Fi to be on before launch and sync on that lease. Bringing Wi-Fi
+  up without Nickel means loading the right kernel module per chipset, `wpa_supplicant` with
+  Nickel's config, and DHCP (`enable-wifi.sh`, `obtain-ip.sh`).
+- Power: nothing handles the power button or sleep cover once Nickel is gone. Suspending is
+  Wi-Fi off, `1 > /sys/power/state-extended`, wait 2 s, `sync`, `mem > /sys/power/state`; with
+  Wi-Fi on it can deadlock, and MediaTek devices must not suspend while charging. The cheap first
+  version treats the power button and cover as "quit to Nickel".
+- Exit: restore depth and rotation, tear Wi-Fi down, unmount the SD card, and restart Nickel as
+  `nickel.sh` does (firmware 5 uses its init scripts instead), or reboot.
+
+Kindle (the app runs over the vendor framework):
+
+- Launch from a KUAL extension into `/mnt/us/nieuwser/`. Stop `awesome` with `SIGSTOP` on
+  firmware >= 5.7.2, disable pillow, pause `volumd` so USB storage cannot start, and undo all of
+  it on exit.
+- Wi-Fi stays with Amazon's daemons: `lipc-set-prop com.lab126.cmd wirelessEnable 1` and
+  `com.lab126.wifid`. Sleep stays with `powerd`; draw nothing while the screensaver is up.
+
+### UI profile
+
+- Scale factor about 2 at 300 dpi; the compact layout then applies unchanged.
+  `MinimalSoftwareWindow` ignores the window's minimum size.
+- Still needed: no animations or live swipe previews, page-based reader movement instead of
+  pixel scrolling, a forced light high-contrast palette, larger touch targets, nothing that
+  depends on hover or double-click, and the shortcut editor hidden.
+- Account setup needs an on-screen keyboard or, at first, a config file written from a computer
+  (`nieuwser-cli` already runs on the device for a first sync).
+- Cap memory: the image cache can reach ~190 MB worst case and the reader cache is
+  desktop-sized. Skip Noto Emoji.
+- Test SQLite WAL on the FAT32 user partition and keep the rollback-journal fallback.
+
+### Cross-compiling
+
+Prebuilt toolchains are attached to koxtoolchain's GitHub releases (`kobo.tar.zst`,
+`kindlepw2.tar.zst`, …, about 100 MB each), so `gen-tc.sh` is not needed. Unpack one, put its
+`bin` on `PATH`, and:
 
 ```sh
-git clone https://github.com/koreader/koxtoolchain
-cd koxtoolchain
-./gen-tc.sh kobo
-source refs/x-compile.sh kobo env bare   # adds ~/x-tools/arm-kobo-linux-gnueabihf/bin to PATH
-rustup target add arm-unknown-linux-gnueabihf
-export CC_arm_unknown_linux_gnueabihf=arm-kobo-linux-gnueabihf-gcc
-export AR_arm_unknown_linux_gnueabihf=arm-kobo-linux-gnueabihf-ar
-export CXX_arm_unknown_linux_gnueabihf=arm-kobo-linux-gnueabihf-g++
-cargo build --release -p nieuwser --target arm-unknown-linux-gnueabihf
+rustup target add armv7-unknown-linux-gnueabihf
+TC=arm-kobo-linux-gnueabihf
+$TC-gcc -O2 -fPIC -c getauxval.c -o getauxval.o
+export CC_armv7_unknown_linux_gnueabihf=$TC-gcc
+export CXX_armv7_unknown_linux_gnueabihf=$TC-g++
+export AR_armv7_unknown_linux_gnueabihf=$TC-ar
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=$TC-gcc
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS="-C link-arg=$PWD/getauxval.o"
+cargo build --release -p nieuwser-cli --target armv7-unknown-linux-gnueabihf
 ```
 
-Workspace `.cargo/config.toml`:
+For `kindlepw2` use `arm-kindlepw2-linux-gnueabi` and `armv7-unknown-linux-gnueabi` (variable
+names change to `…_gnueabi`). The shim, needed for glibc < 2.16 and compiled with `-fPIC` because
+the binary is a PIE:
 
-```toml
-[target.arm-unknown-linux-gnueabihf]
-linker = "arm-kobo-linux-gnueabihf-gcc"
-rustflags = ["-C", "target-feature=+v7,+vfp3,+neon"]
+```c
+#include <elf.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+unsigned long getauxval(unsigned long type) {
+    Elf32_auxv_t entry;
+    unsigned long value = 0;
+    int fd = open("/proc/self/auxv", O_RDONLY);
+    if (fd < 0)
+        return 0;
+    while (read(fd, &entry, sizeof entry) == (ssize_t)sizeof entry) {
+        if (entry.a_type == type) {
+            value = entry.a_un.a_val;
+            break;
+        }
+    }
+    close(fd);
+    return value;
+}
 ```
 
-Other families use their own TC prefixes: `kobov4`/`kobov5` →
-`arm-kobov4-linux-gnueabihf`/`arm-kobov5-linux-gnueabihf`; `kindlepw2` →
-`arm-kindlepw2-linux-gnueabi` (soft-float, so match it with a soft-float Rust target);
-`kindlehf` → `arm-kindlehf-linux-gnueabihf`; PocketBook and Cervantes have their own. Use `file`
-and `readelf -A`/`readelf -V` to verify the ABI and GLIBC symbols. Rust's prebuilt std needs
-glibc >= 2.17, so old Kindles may need a musl target or a std built with the TC sysroot
-(`-Z build-std`, nightly).
+Check the result with `$TC-readelf -V` (highest `GLIBC_` version), `-d` (needed libraries), and
+`-A` (`Tag_ABI_VFP_args` present only for hard-float). To run it on the build machine use
+`qemu-arm-static -L <root>` with a root made from Debian's `libc6` and `libgcc-s1` packages for
+`armhf` or `armel`: the dynamic loaders inside the `kobo` and `kobov4` toolchains abort under
+qemu even for a C hello-world, which says nothing about the device. Build FBInk as a static
+library with the same toolchain and link it from a small `-sys` crate.
 
-Cargo snags: `libsqlite3-sys` bundled uses the `cc` crate (the `CC_<target>` variables above);
-`reqwest`'s default rustls provider is aws-lc-rs, which may need extra CMake/cross setup—prefer
-`rustls-no-provider` + `rustls`/ring if it fights back. Build FBInk as a static library with the
-same TC (`make static` with the env sourced, plus the right `KOBO`/`KINDLE` variable) and link it
-from a small `-sys` crate. Bundle CA roots. Test the binary with `readelf` before copying it to
-the device.
+### Order of work
 
-Effort estimate: a weekend proves the framebuffer/refresh/input pipeline on one Kobo; a pleasant
-Kobo build is a few weeks; Kindle/PocketBook and polish are longer. Android e-readers are the
-shortest path if that device class is acceptable.
+1. Kobo Mk.7 device first (plain `/dev/fb0`, the most common family); avoid sunxi and colour.
+2. E-ink platform: framebuffer mapping, Gray8 rendering, FBInk refresh with a waveform per kind
+   of change, evdev touch with the per-model protocol.
+3. Launcher script: stop Nickel, `fbdepth`, keep Wi-Fi, `SSL_CERT_FILE`, restore and restart
+   Nickel on exit; power button quits.
+4. UI profile and memory caps; account from a config file.
+5. Then suspend handling, Wi-Fi bring-up, on-screen keyboard, Kindle.
+
+Effort estimate: steps 1–3 are a weekend or two with a device in hand; a pleasant Kobo build is
+a few weeks; Kindle and other Kobo families are longer. Android e-readers are the shortest path
+if that device class is acceptable.
 
 ## Milestones
 
@@ -469,6 +589,7 @@ The official Slint skill and docs MCP server from
 - Feed management timing.
 - Android support: assessed as feasible but deferred; see the Android section for blockers and a
   resume checklist. Decide whether to pursue it after M5.
-- E-ink support: assessed as feasible but deferred; see the E-ink section for blockers and the
-  koxtoolchain cross-compile sketch. Decide between a native Kobo build and Android e-readers
+- E-ink support: assessed as feasible but deferred; the core and the UI rendering are verified
+  to cross-compile and run under emulation, see the E-ink section. Decide which device to target
+  first, and between a native Kobo build and Android e-readers
   after M5.
