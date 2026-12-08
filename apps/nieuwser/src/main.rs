@@ -130,7 +130,10 @@ fn main() -> Result<()> {
     let ui = MainWindow::new()?;
     connect_on_screen_keyboard(&ui);
     ui.set_on_screen_keyboard(cfg!(feature = "eink"));
-    apply_window_geometry(&store, &ui);
+    // An e-reader's window is its screen; a size saved by a desktop must not apply.
+    if cfg!(feature = "desktop") {
+        apply_window_geometry(&store, &ui);
+    }
     apply_shortcuts(&ui, &store);
     ui.set_article_filter(saved_article_filter(&store));
     ui.set_feed_width(saved_length(&store, "feed_width", 260.0).max(160.0));

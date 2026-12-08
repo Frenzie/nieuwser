@@ -170,14 +170,39 @@ enum Driver {
     },
 }
 
-/// What differs between readers and cannot be asked from the kernel. The touch flags apply
-/// after swapping the axes, which every Kobo panel needs, with the reader held upright.
+/// What differs between readers and cannot be asked from the kernel: how the touch panel and
+/// the page buttons lie relative to the framebuffer's rotation. The reader's own software
+/// turns the screen to follow how the reader is held, and leaves it that way. The scheme is
+/// the one Plato uses, and agrees with FBInk's tables.
 struct Model {
     name: &'static str,
-    /// The framebuffer rotation of the reader's own upright portrait mode.
+    /// The framebuffer rotation of portrait mode with the Kobo logo at the bottom.
     portrait: u32,
-    mirror_x: bool,
-    mirror_y: bool,
+    /// The rotation at which both touch axes are mirrored.
+    mirror_both: u32,
+}
+
+/// How to turn touch coordinates and page buttons into the screen's, at one rotation.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Layout {
+    pub swap_axes: bool,
+    /// Applied after swapping.
+    pub mirror_x: bool,
+    pub mirror_y: bool,
+    pub swap_page_buttons: bool,
+}
+
+impl Model {
+    fn layout(&self, rotation: u32) -> Layout {
+        let turned = |quarters: u32| (self.mirror_both + quarters) % 4 == rotation;
+        let from_portrait = (rotation + 4 - self.portrait) % 4;
+        Layout {
+            swap_axes: rotation % 2 == 1,
+            mirror_x: turned(0) || turned(1),
+            mirror_y: turned(0) || turned(3),
+            swap_page_buttons: from_portrait == 2 || from_portrait == 3,
+        }
+    }
 }
 
 /// Looks the reader up by the model number that ends the serial line in `.kobo/version`.
@@ -188,15 +213,13 @@ fn model() -> Model {
         Some("388") => Model {
             name: "Kobo Libra 2",
             portrait: 1,
-            mirror_x: false,
-            mirror_y: false,
+            mirror_both: 3,
         },
         // The most common arrangement; checked on a Clara BW / Tolino Shine 5.
         _ => Model {
             name: "Kobo",
             portrait: 3,
-            mirror_x: true,
-            mirror_y: false,
+            mirror_both: 2,
         },
     }
 }
@@ -213,8 +236,7 @@ pub struct Panel {
     /// Whether 32-bit pixels start with red rather than blue.
     pub red_first: bool,
     pub dpi: u32,
-    pub mirror_x: bool,
-    pub mirror_y: bool,
+    pub layout: Layout,
     marker: u32,
 }
 
@@ -250,8 +272,7 @@ impl Panel {
             bpp: 8,
             red_first: false,
             dpi: 300,
-            mirror_x: false,
-            mirror_y: false,
+            layout: Layout::default(),
             marker: 0,
         })
     }
@@ -310,12 +331,6 @@ impl Panel {
             _ => bail!("unsupported e-ink driver: {id}"),
         };
         let model = model();
-        if var.rotate != model.portrait {
-            eprintln!(
-                "nieuwser: the screen is at rotation {}, not the {} expected for a {}; touch may be off",
-                var.rotate, model.portrait, model.name
-            );
-        }
         // The kernel does not know the panel's size in millimetres. Kobo's panels of at
         // least this width are all near 300 dpi, except the 10.3" Elipsa at 227.
         let dpi = match var.xres {
@@ -338,8 +353,7 @@ impl Panel {
             bpp: var.bits_per_pixel,
             red_first: var.red.offset == 0,
             dpi,
-            mirror_x: model.mirror_x,
-            mirror_y: model.mirror_y,
+            layout: model.layout(var.rotate),
             marker: 0,
         })
     }
@@ -455,6 +469,46 @@ impl Drop for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touch_and_buttons_follow_the_rotation() {
+        let libra = Model {
+            name: "",
+            portrait: 1,
+            mirror_both: 3,
+        };
+        let upright = Layout {
+            swap_axes: true,
+            ..Default::default()
+        };
+        assert_eq!(libra.layout(1), upright);
+        // Held the other way up, with the buttons on the other side.
+        let flipped = Layout {
+            swap_axes: true,
+            mirror_x: true,
+            mirror_y: true,
+            swap_page_buttons: true,
+        };
+        assert_eq!(libra.layout(3), flipped);
+        let landscape = Layout {
+            mirror_x: true,
+            swap_page_buttons: true,
+            ..Default::default()
+        };
+        assert_eq!(libra.layout(0), landscape);
+
+        let common = Model {
+            name: "",
+            portrait: 3,
+            mirror_both: 2,
+        };
+        let upright = Layout {
+            swap_axes: true,
+            mirror_x: true,
+            ..Default::default()
+        };
+        assert_eq!(common.layout(3), upright);
+    }
 
     #[test]
     fn refresh_regions_grow_to_the_grid_and_stay_on_screen() {

@@ -307,9 +307,13 @@ roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds
   of 1 px are dropped, hwtcon regions are aligned to 16 px, GLR16 is a full update on hwtcon,
   the panel controller is woken before each update, and nothing waits for completion (the wait
   ioctl is unreliable on the Libra 2).
-- Touch: one finger, tolerant of the slot, "snow", and "phoenix" protocols. Axes are swapped
-  and then mirrored per model; `panel.rs` has a table keyed on the model number from
-  `/mnt/onboard/.kobo/version` with one row for the Libra 2 and a default.
+- Touch: one finger, tolerant of the slot, "snow", and "phoenix" protocols. Nickel turns the
+  framebuffer to follow how the reader is held (a Libra 2 reports rotation 1 or 3 in portrait,
+  depending on which side the buttons are), so the swap and mirroring of the touch axes, and
+  which page button is "back", are derived from the rotation with Plato's scheme. `panel.rs`
+  has a table keyed on the model number from `/mnt/onboard/.kobo/version` with one row for
+  the Libra 2 and a default.
+- A profile copied from a desktop carries that window's size; the e-ink build ignores it.
 - Buttons: power and sleep cover quit, page buttons send PageUp/PageDown, home sends Escape.
 - On-screen keyboard: `ui/virtual_keyboard.slint`, adapted from Slint's `virtual_keyboard`
   example (MIT). The `on-screen-keyboard` window property, set in the e-ink build, shows it

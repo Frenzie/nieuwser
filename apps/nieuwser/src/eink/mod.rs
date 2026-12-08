@@ -129,9 +129,9 @@ fn open_inputs(panel: &Panel) -> Vec<InputDevice> {
         };
         let (max_x, max_y) = (maximum(ABS_MT_POSITION_X), maximum(ABS_MT_POSITION_Y));
         let orientation = Orientation {
-            swap_axes: true,
-            mirror_x: panel.mirror_x,
-            mirror_y: panel.mirror_y,
+            swap_axes: panel.layout.swap_axes,
+            mirror_x: panel.layout.mirror_x,
+            mirror_y: panel.layout.mirror_y,
             max_x,
             max_y,
             screen_width: panel.width as i32,
@@ -265,6 +265,7 @@ struct Platform {
     shared: Arc<Shared>,
     wake_read: RawFd,
     scale: f32,
+    swap_page_buttons: bool,
     started: Instant,
     unsettled_since: Cell<Option<Instant>>,
 }
@@ -311,9 +312,10 @@ impl Platform {
                 }
             }
             Event::Button(button, pressed) => {
-                let text: slint::SharedString = match button {
-                    Button::PageBack => Key::PageUp,
-                    Button::PageForward => Key::PageDown,
+                // Held the other way up, the upper button is the other one.
+                let text: slint::SharedString = match (button, self.swap_page_buttons) {
+                    (Button::PageBack, false) | (Button::PageForward, true) => Key::PageUp,
+                    (Button::PageForward, false) | (Button::PageBack, true) => Key::PageDown,
                     _ => Key::Escape,
                 }
                 .into();
@@ -470,6 +472,7 @@ pub fn install() -> Result<()> {
 
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
     window.set_size(PhysicalSize::new(panel.width, panel.height));
+    let swap_page_buttons = panel.layout.swap_page_buttons;
     let screen = Screen {
         panel,
         pages: 0,
@@ -486,6 +489,7 @@ pub fn install() -> Result<()> {
         }),
         wake_read: pipe[0],
         scale,
+        swap_page_buttons,
         started: Instant::now(),
         unsettled_since: Cell::new(None),
     };
