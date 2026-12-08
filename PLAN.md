@@ -322,7 +322,8 @@ roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds
   `.adds/nieuwser/data`, and reboots afterwards to get Nickel back.
 - Environment: `NIEUWSER_SCALE` overrides the scale factor (default dpi/150, so 2 at 300 dpi);
   `NIEUWSER_EINK_SIZE=1264x1680` or `NIEUWSER_EINK_DUMP=frame.pgm` replaces the framebuffer by a
-  screen in memory, which runs on a desktop; `NIEUWSER_EINK_LOG=1` prints each update.
+  screen in memory, which runs on a desktop; `NIEUWSER_EINK_LOG=1` prints the input devices, every input event with what it was decoded
+  to, and each update; an empty file `.adds/nieuwser/debug` makes the launcher set it.
 
 ### Developing with the emulator
 

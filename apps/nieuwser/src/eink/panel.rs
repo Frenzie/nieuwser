@@ -325,8 +325,8 @@ impl Panel {
             _ => 167,
         };
         eprintln!(
-            "nieuwser: {} with {id}, {}x{} at {} bpp",
-            model.name, var.xres, var.yres, var.bits_per_pixel
+            "nieuwser: {} with {id}, {}x{} at {} bpp, rotation {}",
+            model.name, var.xres, var.yres, var.bits_per_pixel, var.rotate
         );
         Ok(Self {
             driver,

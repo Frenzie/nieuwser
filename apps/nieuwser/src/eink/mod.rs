@@ -83,8 +83,17 @@ impl<const RED_FIRST: bool> TargetPixel for Color32<RED_FIRST> {
 
 struct InputDevice {
     file: File,
+    name: String,
     touch: bool,
     decoder: Decoder,
+}
+
+/// Whether `NIEUWSER_EINK_LOG` asks for the input devices, their events, and the screen
+/// updates to be printed.
+fn logging() -> bool {
+    static LOGGING: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("NIEUWSER_EINK_LOG").is_some());
+    *LOGGING
 }
 
 /// Opens every input device: the touch screen, and the ones with the buttons.
@@ -128,8 +137,15 @@ fn open_inputs(panel: &Panel) -> Vec<InputDevice> {
             screen_width: panel.width as i32,
             screen_height: panel.height as i32,
         };
+        let event = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = std::fs::read_to_string(format!("/sys/class/input/{event}/device/name"))
+            .map_or_else(|_| event.to_string(), |name| name.trim().to_owned());
+        if logging() {
+            eprintln!("nieuwser: input {event} \"{name}\", touch range {max_x}x{max_y}");
+        }
         inputs.push(InputDevice {
             file,
+            name,
             // Other devices with axes are motion sensors.
             touch: max_x > 0 && max_y > 0,
             decoder: Decoder::new(orientation),
@@ -361,7 +377,15 @@ impl Platform {
                     if event.type_ == EV_ABS && !input.touch {
                         continue;
                     }
-                    events.extend(input.decoder.feed(event.type_, event.code, event.value));
+                    let decoded = input.decoder.feed(event.type_, event.code, event.value);
+                    if logging() {
+                        let (kind, code, value) = (event.type_, event.code, event.value);
+                        eprintln!("nieuwser: {} {kind} {code:#x} {value}", input.name);
+                        if let Some(decoded) = decoded {
+                            eprintln!("nieuwser: -> {decoded:?}");
+                        }
+                    }
+                    events.extend(decoded);
                 }
             }
         }

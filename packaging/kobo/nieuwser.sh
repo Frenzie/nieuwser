@@ -17,6 +17,9 @@ done
 killall -KILL $VENDOR 2>/dev/null
 
 export NIEUWSER_DATA_DIR="$PWD/data"
+# An empty file named "debug" next to this script makes the log list the input devices and
+# every touch and button event.
+[ -e debug ] && export NIEUWSER_EINK_LOG=1
 ./nieuwser >>nieuwser.log 2>&1
 
 sync
