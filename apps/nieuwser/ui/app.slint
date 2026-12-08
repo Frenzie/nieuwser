@@ -320,14 +320,14 @@ component FilterChip inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked;
 
-    width: 54px;
+    width: Math.max(54px, label.preferred-width + 16px);
     height: 30px;
     border-radius: 4px;
     border-width: 1px;
     border-color: root.selected ? Theme.accent : Theme.border;
     background: root.selected ? Theme.article-selected : Theme.surface;
 
-    Text {
+    label := Text {
         text: root.label;
         color: root.selected ? Theme.accent : Theme.text-muted;
         horizontal-alignment: center;
@@ -432,7 +432,7 @@ component ShortcutRow inherits Rectangle {
         }
 
         Rectangle {
-            width: 130px;
+            width: 8.667rem;
             height: 28px;
             border-radius: 4px;
             border-width: 1px;
@@ -496,7 +496,7 @@ component NavHint inherits Rectangle {
     in property <int> count;
     in property <bool> up: false;
 
-    width: 210px;
+    width: 14rem;
     height: 32px;
     border-radius: 16px;
     border-width: 1px;
@@ -675,7 +675,7 @@ component FeedSidebar inherits Rectangle {
 
                     Text {
                         text: feed.unread > 0 ? "(" + feed.unread + ")" : "";
-                        width: 42px;
+                        width: 2.8rem;
                         color: Theme.accent;
                         font-size: 0.733rem;
                         horizontal-alignment: right;
@@ -727,14 +727,17 @@ export component MainWindow inherits Window {
     preferred-height: 820px;
     min-width: 560px;
     min-height: 480px;
-    // All UI font sizes are in rem, relative to this body size.
-    default-font-size: 15px;
+    // All UI font sizes are in rem, relative to this body size, so the text size setting
+    // scales the whole interface (but not the reader) from here.
+    default-font-size: 15px * (0.9 + 0.1 * root.text-size);
     background: Theme.bg;
 
     in property <[FeedRow]> feeds;
     in property <[ArticleRow]> articles;
     in-out property <bool> has-more-articles: false;
     in-out property <ColorMode> color-mode: ColorMode.system;
+    // The interface text size step: 0 is smaller, 1 the default, 4 the largest.
+    in-out property <int> text-size: 1;
     in-out property <length> feed-width: 260px;
     in-out property <length> list-width: 400px;
     private property <bool> compact: false;
@@ -847,8 +850,8 @@ export component MainWindow inherits Window {
     private property <bool> mark-all-confirm-open: false;
     private property <bool> shortcuts-open: false;
     private property <ShortcutAction> capturing-shortcut;
-    private property <length> shortcuts-dialog-width: min(560px, root.width - 32px);
-    private property <length> shortcuts-dialog-height: min(640px, root.height - 32px);
+    private property <length> shortcuts-dialog-width: min(37.333rem, root.width - 32px);
+    private property <length> shortcuts-dialog-height: min(42.667rem, root.height - 32px);
 
     callback refresh();
     callback open-settings();
@@ -857,6 +860,7 @@ export component MainWindow inherits Window {
     callback set-mark-read-on-open(bool);
     callback set-mark-read-on-open-browser(bool);
     callback set-color-mode(ColorMode);
+    callback set-text-size(int);
     callback set-shortcut(ShortcutAction, string);
     callback reset-shortcuts();
     callback next-article();
@@ -2134,10 +2138,10 @@ export component MainWindow inherits Window {
             }
 
             Rectangle {
-                width: 420px;
-                height: 220px;
-                x: (parent.width - 420px) / 2;
-                y: (parent.height - 220px) / 2;
+                width: min(28rem, root.width - 24px);
+                height: min(14.667rem, root.height - 24px);
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
                 background: Theme.surface;
                 border-radius: 10px;
                 border-width: 1px;
@@ -2211,9 +2215,10 @@ export component MainWindow inherits Window {
         }
 
         Rectangle {
-            width: 460px;
-            height: min(600px, root.height - 24px);
-            x: (parent.width - 460px) / 2;
+            // Dialog sizes are in rem so their text still fits at a larger interface text size.
+            width: min(30.667rem, root.width - 24px);
+            height: min(max(600px, 40rem), root.height - 24px);
+            x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Theme.surface;
             border-radius: 10px;
@@ -2276,6 +2281,22 @@ export component MainWindow inherits Window {
                             root.set-color-mode(self.current-index == 1 ? ColorMode.light
                                 : self.current-index == 2 ? ColorMode.dark : ColorMode.system);
                         }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Interface text size";
+                        vertical-alignment: center;
+                    }
+                    ComboBox {
+                        model: ["Smaller", "Default", "Large", "Larger", "Largest"];
+                        current-index: root.text-size;
+                        accessible-label: "Interface text size";
+                        selected => { root.set-text-size(self.current-index); }
                     }
                     Rectangle { horizontal-stretch: 1; }
                 }
@@ -2507,18 +2528,18 @@ export component MainWindow inherits Window {
 
                             VerticalLayout {
                                 spacing: 5px;
-                                HorizontalLayout { Text { text: "↑ / ↓"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll; ×3 at top/bottom for previous / next"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "PageUp / PageDown"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll by page; ×3 at edges for previous / next"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Space / Shift+Space"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll by page; ×3 at edges for next / previous"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Swipe ↑ / ↓"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Next / previous at reader end (compact)"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Swipe →"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Back to article list (compact reader)"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Home / End"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Reader start / end"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Ctrl+O"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open in browser"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Shift+O"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open with the configured program"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Ctrl+A"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Select all articles in the current view"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Shift+↑ / ↓"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Extend article selection in the list"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Esc"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Close dialog, drawer, or reader"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "?"; width: 130px; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Show this help"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "↑ / ↓"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll; ×3 at top/bottom for previous / next"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "PageUp / PageDown"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll by page; ×3 at edges for previous / next"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Space / Shift+Space"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll by page; ×3 at edges for next / previous"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Swipe ↑ / ↓"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Next / previous at reader end (compact)"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Swipe →"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Back to article list (compact reader)"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Home / End"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Reader start / end"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Ctrl+O"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open in browser"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Shift+O"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open with the configured program"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Ctrl+A"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Select all articles in the current view"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Shift+↑ / ↓"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Extend article selection in the list"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "Esc"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Close dialog, drawer, or reader"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HorizontalLayout { Text { text: "?"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Show this help"; color: Theme.text-muted; font-size: 0.8rem; } }
                             }
                         }
                     }

@@ -170,6 +170,7 @@ fn main() -> Result<()> {
         store.state("mark_read_on_open_browser")?.as_deref() != Some("0"),
     );
     ui.set_color_mode(saved_color_mode(&store));
+    ui.set_text_size(saved_text_size(&store));
     let has_token = store.auth_token()?.is_some();
     if !has_token {
         ui.set_settings_open(true);
@@ -458,6 +459,21 @@ fn bind_callbacks(
             if let Some(ui) = ui_weak.upgrade() {
                 ui.set_color_mode(mode);
                 if let Err(error) = store.set_state("color_mode", color_mode_name(mode)) {
+                    ui.set_status(format!("Settings failed: {error}").into());
+                }
+            }
+        });
+    }
+
+    {
+        let ui_weak = ui.as_weak();
+        let store = store.clone();
+        ui.on_set_text_size(move |step| {
+            if let Some(ui) = ui_weak.upgrade()
+                && let Some(name) = TEXT_SIZES.get(step as usize)
+            {
+                ui.set_text_size(step);
+                if let Err(error) = store.set_state("text_size", name) {
                     ui.set_status(format!("Settings failed: {error}").into());
                 }
             }
@@ -1043,6 +1059,17 @@ fn saved_article_filter(store: &Store) -> ArticleFilter {
         Some("read") => ArticleFilter::Read,
         _ => ArticleFilter::All,
     }
+}
+
+// Interface text size steps, in the order of the settings list; each is 10% apart.
+const TEXT_SIZES: [&str; 5] = ["smaller", "default", "large", "larger", "largest"];
+
+fn saved_text_size(store: &Store) -> i32 {
+    let saved = store.state("text_size").ok().flatten();
+    TEXT_SIZES
+        .iter()
+        .position(|name| Some(*name) == saved.as_deref())
+        .unwrap_or(1) as i32
 }
 
 fn color_mode_name(mode: ColorMode) -> &'static str {
@@ -3218,6 +3245,16 @@ mod shortcut_tests {
     }
 
     #[test]
+    fn text_size_defaults_to_the_middle_step() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(saved_text_size(&store), 1);
+        store.set_state("text_size", "largest").unwrap();
+        assert_eq!(saved_text_size(&store), 4);
+        store.set_state("text_size", "huge").unwrap();
+        assert_eq!(saved_text_size(&store), 1);
+    }
+
+    #[test]
     fn normalizes_editable_shortcuts() {
         assert_eq!(normalize_shortcut("J"), Some("j".into()));
         assert_eq!(normalize_shortcut(","), Some(",".into()));
@@ -3677,6 +3714,53 @@ mod reader_layout_tests {
                 selected: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn text_size_scales_the_interface_but_not_the_reader() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1200, 800));
+        ui.set_articles(ModelRc::new(VecModel::from(list_rows(5))));
+        let text = StyledText::from_plain_text("Lorem ipsum dolor sit amet.");
+        let blocks = vec![ReaderBlock {
+            kind: ReaderKind::P,
+            label: "".into(),
+            text: text.clone(),
+            chunks: ModelRc::new(VecModel::from(vec![text])),
+            indent: 0,
+            source: "".into(),
+            image: slint::Image::default(),
+            has_image: false,
+        }];
+        let rows = make_reader_rows("An article", "Example feed", blocks);
+        ui.set_reader_blocks(ModelRc::new(VecModel::from(rows)));
+        ui.show().unwrap();
+        slint::platform::update_timers_and_animations();
+
+        // The list sits left of the second divider and the reader body below its toolbar. A
+        // taller toolbar moves the body down, so compare the outline of the article's last
+        // lines (the extent of the ink in each row) instead of fixed pixels.
+        let regions = |snapshot: &slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+            let width = snapshot.width() as usize;
+            let (mut list, mut outline) = (Vec::new(), Vec::new());
+            for pixels in snapshot.as_slice().chunks(width).skip(130) {
+                list.extend_from_slice(&pixels[280..660]);
+                let row = &pixels[690..1180];
+                let inked = |pixel: &slint::Rgba8Pixel| *pixel != row[0];
+                if let Some(first) = row.iter().position(inked) {
+                    outline.push((first, row.iter().rposition(inked).unwrap()));
+                }
+            }
+            (list, outline.split_off(outline.len().saturating_sub(30)))
+        };
+        let (list, reader) = regions(&ui.window().take_snapshot().unwrap());
+        ui.set_text_size(4);
+        slint::platform::update_timers_and_animations();
+        let (large_list, large_reader) = regions(&ui.window().take_snapshot().unwrap());
+        assert_eq!(reader.len(), 30);
+        assert!(list != large_list, "list text should grow");
+        assert_eq!(reader, large_reader, "article text keeps its own size");
     }
 
     #[test]

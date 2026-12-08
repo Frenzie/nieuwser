@@ -137,8 +137,11 @@ feed / open the article). Folders additionally report expandable/expanded with a
 `j`/`k` never queues smooth-scroll animations; the shared `article-row-height` token still sizes
 the rows.
 
-UI type is sized in `rem` against `Window.default-font-size: 15px`, so every interface label scales
-with that one value (body 1rem, secondary 0.733–0.867rem, headings 1.333–1.467rem). The reader is
+UI type is sized in `rem` against `Window.default-font-size`, so every interface label scales
+with that one value (body 1rem, secondary 0.733–0.867rem, headings 1.333–1.467rem). The base is
+15px times the "Interface text size" setting, five steps from 90% to 130% stored as `text_size`;
+boxes that hold text (dialogs, filter chips, count and key columns) are sized in rem or from
+their label so they grow with it. The reader is
 deliberately excluded: `ReaderText` and the reader title/meta keep absolute `px` so article text
 doesn't change when only the interface is scaled.
 
