@@ -117,7 +117,8 @@ The icon-only toolbar buttons show their label in a tooltip (Slint's `Tooltip`) 
 The list can be filtered to all, unread-only, or read-only articles, and the
 chosen filter is remembered. The list reconciles rows by article ID instead of replacing the
 model, preserving scroll/selection across refreshes; the active row is kept in view when moving
-with `j`/`k`. Feed unread counts are right-aligned in a fixed-width column. Window size and
+with `j`/`k`. Feed unread counts are pill badges, right-aligned in a column with a
+fixed minimum width. Window size and
 position are stored in SQLite and restored on launch; Wayland position saves are skipped
 because that compositor does not expose them.
 

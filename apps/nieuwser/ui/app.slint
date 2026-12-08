@@ -917,13 +917,29 @@ component FeedSidebar inherits Rectangle {
                         vertical-alignment: center;
                     }
 
-                    Text {
-                        text: feed.unread > 0 ? "(" + feed.unread + ")" : "";
-                        width: 2.8rem;
-                        color: Theme.accent;
-                        font-size: 0.733rem;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        min-width: 2.8rem;
+                        horizontal-stretch: 0;
+                        alignment: end;
+
+                        if feed.unread > 0 : VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: Math.max(self.height, count.preferred-width + 0.8rem);
+                                height: 1.2rem;
+                                border-radius: self.height / 2;
+                                background: Theme.accent.with-alpha(0.14);
+
+                                count := Text {
+                                    text: feed.unread;
+                                    color: Theme.accent;
+                                    font-size: 0.733rem;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
                     }
                 }
 
