@@ -3758,6 +3758,48 @@ mod reader_layout_tests {
         assert_eq!(saves.get(), saved + 1);
     }
 
+    #[test]
+    fn filter_chips_are_reachable_with_tab() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1200, 800));
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        ui.on_set_article_filter({
+            let chosen = chosen.clone();
+            move |filter| chosen.borrow_mut().push(filter)
+        });
+        ui.show().unwrap();
+        slint::platform::update_timers_and_animations();
+
+        let key = |key: slint::platform::Key| {
+            let text: slint::SharedString = key.into();
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
+            slint::platform::update_timers_and_animations();
+        };
+        let unfocused = ui.window().take_snapshot().unwrap();
+        for _ in 0..12 {
+            key(slint::platform::Key::Tab);
+            key(slint::platform::Key::Return);
+            if chosen.borrow().len() == 3 {
+                break;
+            }
+        }
+        assert_eq!(
+            *chosen.borrow(),
+            [
+                ArticleFilter::All,
+                ArticleFilter::Unread,
+                ArticleFilter::Read
+            ]
+        );
+        // The focused chip shows a ring.
+        let focused = ui.window().take_snapshot().unwrap();
+        assert_ne!(unfocused.as_bytes(), focused.as_bytes());
+    }
+
     fn test_item(
         id: &str,
         timestamp_usec: i64,

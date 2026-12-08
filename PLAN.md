@@ -108,7 +108,10 @@ scroll); empty states and a minimum window size keep the layout usable. The feed
 list, and reader fade into the pane background at an edge that has more content beyond it. The
 pane dividers can be dragged, double-clicked to restore the default width, or focused with Tab
 and moved with `←`/`→` (Shift for larger steps); they are exposed to assistive technology as
-sliders. The list can be filtered to all, unread-only, or read-only articles, and the
+sliders. The hand-drawn controls (toolbar icon buttons, filter chips, shortcut key fields) are
+reachable with Tab, activate with Enter or Space, and show a focus ring; they take focus from
+Tab only, so clicking one never leaves a ring behind or moves focus away from the reader keys.
+The list can be filtered to all, unread-only, or read-only articles, and the
 chosen filter is remembered. The list reconciles rows by article ID instead of replacing the
 model, preserving scroll/selection across refreshes; the active row is kept in view when moving
 with `j`/`k`. Feed unread counts are right-aligned in a fixed-width column. Window size and

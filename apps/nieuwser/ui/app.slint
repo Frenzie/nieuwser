@@ -226,6 +226,22 @@ component ScrollFade inherits Rectangle {
     }
 }
 
+// The keyboard focus mark of a hand-drawn control, just outside its edge. Those controls take
+// focus from Tab only (`focus-on-click: false`), so a click never leaves a ring behind.
+component FocusRing inherits Rectangle {
+    in property <length> radius: 4px;
+
+    Rectangle {
+        x: -2px;
+        y: -2px;
+        width: root.width + 4px;
+        height: root.height + 4px;
+        border-radius: root.radius + 2px;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+}
+
 component MenuButton inherits Rectangle {
     in property <string> text;
     callback activated();
@@ -267,20 +283,35 @@ component ToolbarIconButton inherits Rectangle {
         colorize: Theme.text-muted;
     }
 
-    touch := TouchArea {
-        width: parent.width;
-        height: parent.height;
+    scope := FocusScope {
         enabled: root.enabled;
-        mouse-cursor: pointer;
+        focus-on-click: false;
         accessible-role: button;
         accessible-label: root.label;
-        clicked => { root.clicked(); }
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
     }
+
+    if scope.has-focus : FocusRing { }
 }
 
 component FilterChip inherits Rectangle {
     in property <string> label;
     in property <bool> selected: false;
+    in property <bool> enabled: true;
     callback clicked;
 
     width: 54px;
@@ -298,14 +329,31 @@ component FilterChip inherits Rectangle {
         font-size: 0.8rem;
     }
 
-    TouchArea {
-        width: parent.width;
-        height: parent.height;
-        mouse-cursor: pointer;
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
         accessible-role: button;
         accessible-label: "Show " + root.label + " articles";
-        clicked => { root.clicked(); }
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        accessible-action-default => { root.clicked(); }
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => { root.clicked(); }
+        }
     }
+
+    if scope.has-focus : FocusRing { }
 }
 
 component ReaderPreview inherits Rectangle {
@@ -394,14 +442,28 @@ component ShortcutRow inherits Rectangle {
                 color: Theme.text;
             }
 
-            TouchArea {
-                width: parent.width;
-                height: parent.height;
-                mouse-cursor: pointer;
+            scope := FocusScope {
+                focus-on-click: false;
                 accessible-role: button;
                 accessible-label: "Change shortcut for " + root.label;
-                clicked => { root.edit(); }
+                accessible-action-default => { root.edit(); }
+                // While capturing, every key belongs to the dialog, including Enter and Space.
+                key-pressed(event) => {
+                    if (!root.capturing && (event.text == Key.Return || event.text == " ")) {
+                        root.edit();
+                        accept
+                    } else {
+                        reject
+                    }
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.edit(); }
+                }
             }
+
+            if scope.has-focus : FocusRing { }
         }
     }
 }
@@ -1286,16 +1348,19 @@ export component MainWindow inherits Window {
                         }
                         FilterChip {
                             label: "All";
+                            enabled: !root.settings-open;
                             selected: root.article-filter == ArticleFilter.all;
                             clicked => { root.set-article-filter(ArticleFilter.all); }
                         }
                         FilterChip {
                             label: "Unread";
+                            enabled: !root.settings-open;
                             selected: root.article-filter == ArticleFilter.unread;
                             clicked => { root.set-article-filter(ArticleFilter.unread); }
                         }
                         FilterChip {
                             label: "Read";
+                            enabled: !root.settings-open;
                             selected: root.article-filter == ArticleFilter.read;
                             clicked => { root.set-article-filter(ArticleFilter.read); }
                         }
