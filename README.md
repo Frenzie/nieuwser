@@ -67,7 +67,7 @@ The surrounding feed list is illustrative demo data.
 ```
 crates/nieuwser-core/   API client, models, SQLite store, sync engine, reader conversion
 crates/nieuwser-cli/    headless sync/debug tool
-apps/nieuwser/          Slint application
+apps/nieuwser/          Slint application (desktop, and an e-ink build for Kobo)
 PLAN.md                 handoff plan, decisions, data model, and status
 ```
 
@@ -110,6 +110,13 @@ cargo fmt --all --check
 
 `cargo build -p nieuwser` is the quickest way to build the app; avoid
 `--workspace` while iterating.
+
+### E-ink readers
+
+An experimental build for Kobo e-readers draws straight into the framebuffer
+(`--no-default-features --features eink`). It has only run in an emulator so far.
+`packaging/kobo/dev.sh` sets up the cross-compiler and the emulator and runs the app in it;
+see "E-ink" in [PLAN.md](PLAN.md).
 
 ### Optional compiler cache
 

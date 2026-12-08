@@ -1,13 +1,18 @@
 slint::include_modules!();
 
 mod accounts;
+#[cfg(feature = "eink")]
+mod eink;
+
+#[cfg(not(any(feature = "desktop", feature = "eink")))]
+compile_error!("enable the `desktop` or the `eink` feature");
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
@@ -110,6 +115,8 @@ thread_local! {
 }
 
 fn main() -> Result<()> {
+    #[cfg(feature = "eink")]
+    eink::install()?;
     configure_fonts()?;
     let db_path = db_path()?;
     if let Some(parent) = db_path.parent() {
@@ -2903,8 +2910,11 @@ fn copy_selected_links(ui: &MainWindow, state: &Arc<Mutex<UiState>>) {
 }
 
 // Keep the clipboard alive so X11 keeps serving after this call.
-static CLIPBOARD: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();
+#[cfg(feature = "desktop")]
+static CLIPBOARD: std::sync::OnceLock<Mutex<Option<arboard::Clipboard>>> =
+    std::sync::OnceLock::new();
 
+#[cfg(feature = "desktop")]
 fn set_clipboard_text(text: String) -> Result<(), arboard::Error> {
     let slot = CLIPBOARD.get_or_init(|| Mutex::new(None));
     let mut slot = slot.lock().unwrap();
@@ -2912,6 +2922,11 @@ fn set_clipboard_text(text: String) -> Result<(), arboard::Error> {
         *slot = Some(arboard::Clipboard::new()?);
     }
     slot.as_mut().unwrap().set_text(text)
+}
+
+#[cfg(not(feature = "desktop"))]
+fn set_clipboard_text(_text: String) -> Result<(), &'static str> {
+    Err("this device has no clipboard")
 }
 
 fn selected_item(state: &Arc<Mutex<UiState>>, index: i32) -> Option<ItemSummary> {
@@ -2999,6 +3014,8 @@ fn configure_fonts() -> Result<()> {
         .map(|(family, _)| *family)
         .ok_or_else(|| anyhow::anyhow!("bundled Noto Emoji font is invalid"))?;
     fonts.set_generic_families(GenericFamily::Emoji, std::iter::once(family));
+    #[cfg(feature = "eink")]
+    eink::register_fonts(&mut fonts);
     register_reader_font(&mut fonts);
     Ok(())
 }

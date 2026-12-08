@@ -276,17 +276,80 @@ Effort estimate: a launching APK with the current UI is roughly half a day to a 
 is installed; a usable mobile build is a few days; production background sync, signing, lifecycle
 handling, and device testing are materially more.
 
-## E-ink (assessed, deferred)
+## E-ink (Kobo build started)
 
-Status: no e-ink code exists yet. Assessed on 2026-10-23 and again on 2026-12-08; the second
-pass cross-compiled and ran real binaries under emulation (see "Verified"), and read
-koreader-base and KOReader for the device handling. Nothing has run on an e-reader.
+Status: the app builds for Kobo with `--no-default-features --features eink` and runs in an
+emulated reader (see "Developing with the emulator"): it draws through the stock kernel's e-ink
+driver and answers touch. Nothing has run on a physical e-reader. The target device is a Kobo
+Libra 2, which the emulator does not offer, so its display path is written but has never run.
+Kindle is assessed only.
 
-Feasible: yes for Kobo and Kindle with a custom Slint platform (software renderer into the
-framebuffer, FBInk for refresh, evdev for input). Android-based e-readers remain the easier
-route: use the Android section and let the OS handle refresh. "Swiftly" means low-latency page
-turns, not animations: partial e-ink updates are roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16
-~450 ms; full flashes take seconds.
+Android-based e-readers remain the easier route: use the Android section and let the OS handle
+refresh. "Swiftly" means low-latency page turns, not animations: partial e-ink updates are
+roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds.
+
+### What exists
+
+- `apps/nieuwser/src/eink/`: a Slint platform in plain Rust, with no C library. `panel.rs` maps
+  `/dev/fb0` and sends refresh ioctls, `input.rs` decodes touch and buttons, `mod.rs` is the
+  platform and event loop (`poll` on the input devices and a wake-up pipe).
+- Cargo features on the app: `desktop` (default; winit, FemtoVG, clipboard) and `eink`. The
+  workspace `slint` dependency no longer names a backend.
+- Display: `mxc_epdc_fb` with `MXCFB_SEND_UPDATE_V2` (Kobo Mk.7 and later i.MX boards, Libra 2
+  included) and `hwtcon` (MediaTek: Clara BW/Colour, Libra Colour), chosen by the framebuffer's
+  driver name. Like Plato, it draws in the depth and rotation Nickel left (8, 16, or 32 bpp;
+  32-bit pixels are blue-first on i.MX and red-first on hwtcon), so there is no mode to switch
+  or restore. Older boards (`MXCFB_SEND_UPDATE_V1_NTX`) and sunxi
+  (Elipsa, Sage) are not supported.
+- Refresh policy: small changes use the AUTO waveform, changes over 60% of the screen use
+  GLR16 (REAGL), every sixth of those and the first frame flash with GC16. A frame is only drawn
+  once animations have settled, or after 500 ms. Details taken from KOReader and FBInk: regions
+  of 1 px are dropped, hwtcon regions are aligned to 16 px, GLR16 is a full update on hwtcon,
+  the panel controller is woken before each update, and nothing waits for completion (the wait
+  ioctl is unreliable on the Libra 2).
+- Touch: one finger, tolerant of the slot, "snow", and "phoenix" protocols. Axes are swapped
+  and then mirrored per model; `panel.rs` has a table keyed on the model number from
+  `/mnt/onboard/.kobo/version` with one row for the Libra 2 and a default.
+- Buttons: power and sleep cover quit, page buttons send PageUp/PageDown, home sends Escape.
+- Fonts come from `fonts/` next to the binary (`NIEUWSER_FONT_DIR` overrides).
+- `getauxval` is defined in the binary on ARM, because the `kobo` toolchain's glibc lacks it.
+- `packaging/kobo/nieuwser.sh` is the launcher: it stops Nickel, runs the app with its data in
+  `.adds/nieuwser/data`, and reboots afterwards to get Nickel back.
+- Environment: `NIEUWSER_SCALE` overrides the scale factor (default dpi/150, so 2 at 300 dpi);
+  `NIEUWSER_EINK_SIZE=1264x1680` or `NIEUWSER_EINK_DUMP=frame.pgm` replaces the framebuffer by a
+  screen in memory, which runs on a desktop; `NIEUWSER_EINK_LOG=1` prints each update.
+
+### Developing with the emulator
+
+`packaging/kobo/dev.sh` wraps [eink-emulator](https://github.com/katadelos/eink-emulator), a
+QEMU fork that boots stock reader firmware. Everything it fetches goes to `.eink/` (ignored).
+
+```sh
+packaging/kobo/dev.sh setup   # toolchain, emulator (builds QEMU), firmware download; ~3 GB
+packaging/kobo/dev.sh boot    # headless; returns when SSH answers (a minute or two)
+packaging/kobo/dev.sh run     # cross-build, copy to the reader, start in place of Nickel
+packaging/kobo/dev.sh shot /tmp/screen.png
+packaging/kobo/dev.sh tap 156 385
+packaging/kobo/dev.sh shell cat /mnt/onboard/.adds/nieuwser/nieuwser.log
+packaging/kobo/dev.sh off
+```
+
+- The emulated model is a Tolino Shine 5, which is a Kobo Clara BW inside (MediaTek, hwtcon,
+  1072x1448, firmware 5). It is the only Kobo-family model the emulator can set up without a
+  dump from a real device; its other Kobo models (Clara 2E, Clara Colour, Libra Colour) need
+  one, and there is no Libra 2. So the emulator exercises the shared code and the hwtcon path,
+  not the Libra 2's `mxc_epdc_fb` path, its touch orientation, or its page buttons.
+- Without GTK or SDL development files QEMU builds headless only; with them, drop `--headless`
+  in `dev.sh` for a window (`P` is the power button).
+- The script needs `zstd`, `python3`, and QEMU's build dependencies, and takes the fonts from
+  `/usr/share/fonts/truetype/noto` (`NIEUWSER_FONTS` overrides).
+- There is no on-screen keyboard yet, so the account dialog cannot be filled in on the reader.
+  Until there is one, copy a profile directory from a desktop into `.adds/nieuwser/data`.
+- The emulated reader makes outbound connections and its firmware has a CA bundle at
+  `/etc/ssl/certs/ca-certificates.crt`; a sync from inside it has not been tried.
+
+On a real Kobo, copy `.eink/package/` (from `dev.sh package`) to `.adds/nieuwser/` and start
+`nieuwser.sh` from NickelMenu or KFMon. This is untested.
 
 ### Verified (2026-12-08)
 
@@ -299,7 +362,7 @@ With the prebuilt koxtoolchain 2026.08 toolchains, Rust 1.100.1, and `qemu-arm-s
   cross-compile without extra setup; the ring fallback is not needed.
 - The binaries reference no glibc symbol newer than 2.12, with one exception: Rust's std calls
   `getauxval` (glibc 2.16), which the `kobo` (2.15) and `kindlepw2` (2.12) sysroots lack, so the
-  link fails until a shim provides it (below). `kobov4`, `kobov5`, and `kindlehf` have it.
+  link fails until something provides it (below). `kobov4`, `kobov5`, and `kindlehf` have it.
 - The real `ui/app.slint` renders from a Kobo-ABI binary with only Slint's software renderer:
   1072x1448 at scale factor 2 into an 8-bit gray buffer through a custom `TargetPixel`. That
   binary needs only glibc, libgcc_s, and libdl. With `RepaintBufferType::ReusedBuffer`, moving
@@ -310,8 +373,11 @@ With the prebuilt koxtoolchain 2026.08 toolchains, Rust 1.100.1, and `qemu-arm-s
 - Without a CA store the HTTP client fails to build ("No CA certificates were loaded from the
   system"). Pointing `SSL_CERT_FILE` at a PEM bundle works, so the launcher can ship one.
 
-Not verified: anything involving a real panel, touch controller, Wi-Fi chip, or vendor
-firmware. The lifecycle notes below are from KOReader's source, not from experiments.
+- In the emulated Tolino Shine 5 the `eink` build of the app draws the account dialog through
+  hwtcon at 8 and at 32 bpp, and a tap injected at a checkbox toggles it. The binary's newest glibc symbol version is 2.15.
+
+Not verified: anything involving a real panel, touch controller, or Wi-Fi chip, and the
+`mxc_epdc_fb` path. The lifecycle notes below are from KOReader's source, not from experiments.
 
 ### Targets
 
@@ -328,26 +394,23 @@ out of scope.
 
 ### Architecture
 
-A separate `apps/nieuwser-eink` binary (or an `eink` feature) that reuses `ui/app.slint` and the
-app logic but replaces winit:
-
 - Slint features `std`, `renderer-software`, `compat-1-2`, `unstable-fontique-012` and no
   backend. Two features that the winit backend normally switches on must be requested from the
   internal crates at the exact Slint version: `i-slint-core/image-decoders` + `svg` (the embedded
   SVG icons do not compile without them) and `i-slint-common/fontconfig-dlopen` (otherwise the
   binary links `libfontconfig.so`, which e-readers lack; with it, a missing library is harmless).
-- Fonts are bundled and registered through `fontique_012::shared_collection()`, and set as the
-  sans-serif and system-ui generic families. There are no system fonts to copy the reader font
-  from.
-- A `Platform` that owns one `MinimalSoftwareWindow(ReusedBuffer)`, sends
-  `WindowEvent::ScaleFactorChanged` (about dpi/150), renders into the mapped framebuffer with a
-  `TargetPixel` for the panel format, and hands each dirty rectangle to FBInk.
-- `arboard`, `directories`, and `open_external` are gated out; the data directory is next to the
-  binary on the user partition.
+- Fonts are registered through `fontique_012::shared_collection()` and set as the sans-serif
+  and system-ui generic families.
+- The platform owns one `MinimalSoftwareWindow(ReusedBuffer)`, sends
+  `WindowEvent::ScaleFactorChanged`, renders into the mapped framebuffer with a `TargetPixel`
+  for the panel format, and refreshes the bounding box of the dirty rectangles.
+- `arboard` is gated out. `directories` and `open_external` are still compiled in; the launcher
+  sets `NIEUWSER_DATA_DIR`.
 
 ### Display
 
-Use FBInk (GPLv3+) for refresh rather than the ioctls. KOReader drives the panels itself and
+The refresh ioctls are called directly, as Plato and KOReader do; an earlier draft linked FBInk
+(GPLv3+), which worked but brought a C library for what is one struct per driver. KOReader
 needs four Kobo paths and five Kindle paths, chosen from a per-model table:
 
 - Kobo: `MXCFB_SEND_UPDATE_V1_NTX` (devices before Mk.7), `MXCFB_SEND_UPDATE_V2` (Mk.7: Clara HD,
@@ -359,10 +422,11 @@ needs four Kobo paths and five Kindle paths, chosen from a per-model table:
 
 What a backend must get right, from `ffi/framebuffer_mxcfb.lua` and `platform/kobo/koreader.sh`:
 
-- On Kobo the framebuffer is in whatever state Nickel left it. Save
-  `/sys/class/graphics/fb0/bits_per_pixel` and `rotate`, switch to 8 bpp portrait with FBInk's
-  `fbdepth -d 8 -R UR` (32 bpp BGRA on colour panels), and restore both on exit or Nickel draws
-  wrongly. Kindles are not switched.
+- On Kobo the framebuffer is in whatever state Nickel left it. KOReader switches to 8 bpp
+  portrait with FBInk's `fbdepth -d 8 -R UR` and restores it on exit; Nieuwser leaves the mode
+  alone instead, because the kernels' rotation quirks differ per board and cannot be tested
+  here. 8 bpp would save memory traffic and is worth trying on a device. Kindles are not
+  switched.
 - Stride is `line_length`, not `xres * bytes`. Update rectangles are in panel coordinates, are
   dropped when a side is 1 px or less (some kernels crash), and are aligned to 16 px on Kobo
   MediaTek.
@@ -433,67 +497,40 @@ Kindle (the app runs over the vendor framework):
 ### Cross-compiling
 
 Prebuilt toolchains are attached to koxtoolchain's GitHub releases (`kobo.tar.zst`,
-`kindlepw2.tar.zst`, …, about 100 MB each), so `gen-tc.sh` is not needed. Unpack one, put its
-`bin` on `PATH`, and:
+`kindlepw2.tar.zst`, …, about 100 MB each), so `gen-tc.sh` is not needed. `dev.sh build` does
+the following with the `kobo` one on `PATH`:
 
 ```sh
 rustup target add armv7-unknown-linux-gnueabihf
 TC=arm-kobo-linux-gnueabihf
-$TC-gcc -O2 -fPIC -c getauxval.c -o getauxval.o
 export CC_armv7_unknown_linux_gnueabihf=$TC-gcc
 export CXX_armv7_unknown_linux_gnueabihf=$TC-g++
 export AR_armv7_unknown_linux_gnueabihf=$TC-ar
 export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=$TC-gcc
-export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUSTFLAGS="-C link-arg=$PWD/getauxval.o"
-cargo build --release -p nieuwser-cli --target armv7-unknown-linux-gnueabihf
+cargo build --release -p nieuwser --no-default-features --features eink \
+  --target armv7-unknown-linux-gnueabihf
 ```
 
 For `kindlepw2` use `arm-kindlepw2-linux-gnueabi` and `armv7-unknown-linux-gnueabi` (variable
-names change to `…_gnueabi`). The shim, needed for glibc < 2.16 and compiled with `-fPIC` because
-the binary is a PIE:
-
-```c
-#include <elf.h>
-#include <fcntl.h>
-#include <unistd.h>
-
-unsigned long getauxval(unsigned long type) {
-    Elf32_auxv_t entry;
-    unsigned long value = 0;
-    int fd = open("/proc/self/auxv", O_RDONLY);
-    if (fd < 0)
-        return 0;
-    while (read(fd, &entry, sizeof entry) == (ssize_t)sizeof entry) {
-        if (entry.a_type == type) {
-            value = entry.a_un.a_val;
-            break;
-        }
-    }
-    close(fd);
-    return value;
-}
-```
+names change to `…_gnueabi`). `nieuwser-cli` has no `getauxval` of its own, so with a glibc
+older than 2.16 it still needs one linked in: a C or Rust function that looks the value up in
+`/proc/self/auxv`, as the one at the end of `eink/mod.rs` does.
 
 Check the result with `$TC-readelf -V` (highest `GLIBC_` version), `-d` (needed libraries), and
-`-A` (`Tag_ABI_VFP_args` present only for hard-float). To run it on the build machine use
-`qemu-arm-static -L <root>` with a root made from Debian's `libc6` and `libgcc-s1` packages for
-`armhf` or `armel`: the dynamic loaders inside the `kobo` and `kobov4` toolchains abort under
-qemu even for a C hello-world, which says nothing about the device. Build FBInk as a static
-library with the same toolchain and link it from a small `-sys` crate.
+`-A` (`Tag_ABI_VFP_args` present only for hard-float). To run a binary on the build machine
+without the emulator use `qemu-arm-static -L <root>` with a root made from Debian's `libc6` and
+`libgcc-s1` packages for `armhf` or `armel`: the dynamic loaders inside the `kobo` and `kobov4`
+toolchains abort under qemu even for a C hello-world, which says nothing about the device.
 
 ### Order of work
 
-1. Kobo Mk.7 device first (plain `/dev/fb0`, the most common family); avoid sunxi and colour.
-2. E-ink platform: framebuffer mapping, Gray8 rendering, FBInk refresh with a waveform per kind
-   of change, evdev touch with the per-model protocol.
-3. Launcher script: stop Nickel, `fbdepth`, keep Wi-Fi, `SSL_CERT_FILE`, restore and restart
-   Nickel on exit; power button quits.
-4. UI profile and memory caps; account from a config file.
-5. Then suspend handling, Wi-Fi bring-up, on-screen keyboard, Kindle.
-
-Effort estimate: steps 1–3 are a weekend or two with a device in hand; a pleasant Kobo build is
-a few weeks; Kindle and other Kobo families are longer. Android e-readers are the shortest path
-if that device class is acceptable.
+1. Done: e-ink platform, Kobo display paths for Mk.7+ and MediaTek, touch and buttons, launcher,
+   emulator workflow.
+2. On-screen keyboard, so an account can be added on the reader.
+3. A Libra 2 in hand (or a dump of one for the emulator): confirm the `mxc_epdc_fb` path, the
+   touch orientation, the page buttons, and Wi-Fi surviving the launch.
+4. UI profile and memory caps.
+5. Restart Nickel instead of rebooting; suspend handling; Wi-Fi bring-up; Kindle.
 
 ## Milestones
 

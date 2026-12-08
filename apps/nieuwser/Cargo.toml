@@ -4,11 +4,24 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["desktop"]
+# The windowed build for Linux, macOS, and Windows.
+desktop = ["slint/backend-default", "slint/renderer-femtovg", "slint/accessibility", "dep:arboard"]
+# E-ink readers (Kobo): the software renderer draws into the framebuffer; see PLAN.md.
+# Build with `--no-default-features --features eink`.
+eink = ["dep:libc", "dep:i-slint-core", "dep:i-slint-common"]
+
 [dependencies]
 anyhow.workspace = true
-arboard = { version = "3", default-features = false }
+arboard = { version = "3", default-features = false, optional = true }
 directories = "6"
+# Slint's windowing backends normally switch these on: decoding the embedded SVG icons, and
+# loading fontconfig at run time instead of linking it (e-readers do not have it).
+i-slint-common = { version = "1.19", optional = true, default-features = false, features = ["fontconfig-dlopen"] }
+i-slint-core = { version = "1.19", optional = true, default-features = false, features = ["image-decoders", "svg"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+libc = { version = "0.2", optional = true }
 nieuwser-core = { path = "../../crates/nieuwser-core" }
 shell-words.workspace = true
 slint.workspace = true
