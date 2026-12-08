@@ -160,8 +160,37 @@ jobs:
           path: dist/release/*
           if-no-files-found: error
 
+  kobo:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      NIEUWSER_VERSION: ${{ needs.version.outputs.version }}
+      SOURCE_DATE_EPOCH: ${{ needs.version.outputs.source_date_epoch }}
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-core zip zstd
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-gnueabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: kobo
+      - name: Package
+        run: packaging/kobo/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-kobo
+          path: dist/release/*
+          if-no-files-found: error
+
   release:
-    needs: [version, linux, macos, windows]
+    needs: [version, linux, macos, windows, kobo]
     if: "!cancelled() && !contains(needs.*.result, 'failure')"
     runs-on: ubuntu-latest
     permissions:

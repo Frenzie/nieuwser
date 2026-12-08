@@ -325,9 +325,9 @@ roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds
 QEMU fork that boots stock reader firmware. Everything it fetches goes to `.eink/` (ignored).
 
 ```sh
-packaging/kobo/dev.sh setup   # toolchain, emulator (builds QEMU), firmware download; ~3 GB
+packaging/kobo/dev.sh setup   # emulator (builds QEMU) and firmware download; ~3 GB
 packaging/kobo/dev.sh boot    # headless; returns when SSH answers (a minute or two)
-packaging/kobo/dev.sh run     # cross-build, copy to the reader, start in place of Nickel
+packaging/kobo/dev.sh run     # package (fetches the toolchain once), copy over, start
 packaging/kobo/dev.sh shot /tmp/screen.png
 packaging/kobo/dev.sh tap 156 385
 packaging/kobo/dev.sh shell cat /mnt/onboard/.adds/nieuwser/nieuwser.log
@@ -341,15 +341,18 @@ packaging/kobo/dev.sh off
   not the Libra 2's `mxc_epdc_fb` path, its touch orientation, or its page buttons.
 - Without GTK or SDL development files QEMU builds headless only; with them, drop `--headless`
   in `dev.sh` for a window (`P` is the power button).
-- The script needs `zstd`, `python3`, and QEMU's build dependencies, and takes the fonts from
-  `/usr/share/fonts/truetype/noto` (`NIEUWSER_FONTS` overrides).
+- The scripts need `zstd`, `zip`, `python3`, and QEMU's build dependencies, and take the
+  fonts from `/usr/share/fonts/truetype/noto` (`NIEUWSER_FONTS` overrides).
 - There is no on-screen keyboard yet, so the account dialog cannot be filled in on the reader.
   Until there is one, copy a profile directory from a desktop into `.adds/nieuwser/data`.
 - The emulated reader makes outbound connections and its firmware has a CA bundle at
   `/etc/ssl/certs/ca-certificates.crt`; a sync from inside it has not been tried.
 
-On a real Kobo, copy `.eink/package/` (from `dev.sh package`) to `.adds/nieuwser/` and start
-`nieuwser.sh` from NickelMenu or KFMon. This is untested.
+`packaging/kobo/package.sh` makes `nieuwser-<version>-kobo.zip` (`dev.sh` uses it too): the
+app in `.adds/nieuwser/` and a NickelMenu entry in `.adds/nm/nieuwser`, to extract at the top of
+a reader's storage. CI builds it on every push and the release workflow attaches it. Starting
+it from NickelMenu on a real Kobo is untested; NickelMenu does not support firmware 5, so the
+emulated reader cannot test that either.
 
 ### Verified (2026-12-08)
 
@@ -497,8 +500,8 @@ Kindle (the app runs over the vendor framework):
 ### Cross-compiling
 
 Prebuilt toolchains are attached to koxtoolchain's GitHub releases (`kobo.tar.zst`,
-`kindlepw2.tar.zst`, …, about 100 MB each), so `gen-tc.sh` is not needed. `dev.sh build` does
-the following with the `kobo` one on `PATH`:
+`kindlepw2.tar.zst`, …, about 100 MB each), so `gen-tc.sh` is not needed. `package.sh` downloads
+the `kobo` one and does the following with it on `PATH`:
 
 ```sh
 rustup target add armv7-unknown-linux-gnueabihf

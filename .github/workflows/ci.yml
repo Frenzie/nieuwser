@@ -49,3 +49,30 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy -p nieuwser --all-targets --locked --no-default-features --features eink -- -D warnings
+
+  # The e-ink build: its tests on the runner, then a cross-compiled package for Kobo.
+  kobo:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-core zip zstd
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-gnueabihf
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: kobo
+      - run: cargo test -p nieuwser --locked --no-default-features --features eink
+      - run: packaging/kobo/package.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nieuwser-kobo
+          path: dist/release/*
+          if-no-files-found: error

@@ -54,6 +54,21 @@ The surrounding feed list is illustrative demo data.
   it and use `←`/`→`) and right-click menus for feeds and articles, including bulk read/star
   actions on multi-selected articles (`Ctrl`/`Shift`+click).
 
+## Kobo e-readers (experimental)
+
+There is a build that runs on Kobo e-readers in place of the reader's own software. It has
+only run in an emulator so far, not on a real device, and it has no on-screen keyboard yet: to
+use an account, copy a profile directory from the desktop app into `.adds/nieuwser/data`.
+
+1. Install [NickelMenu](https://github.com/pgaskin/NickelMenu) (it needs firmware 4.6 or
+   later, and does not support firmware 5).
+2. Connect the reader over USB and extract `nieuwser-<version>-kobo.zip` at the top of its
+   storage. This adds `.adds/nieuwser/` and the menu entry `.adds/nm/nieuwser`. The `.adds`
+   folder is hidden on most systems.
+3. Eject the reader, turn Wi-Fi on, and choose **Nieuwser** in the NickelMenu menu.
+
+The power button quits Nieuwser, after which the reader restarts into its normal software.
+
 ## Requirements
 
 - Rust stable (edition 2024)
@@ -113,10 +128,9 @@ cargo fmt --all --check
 
 ### E-ink readers
 
-An experimental build for Kobo e-readers draws straight into the framebuffer
-(`--no-default-features --features eink`). It has only run in an emulator so far.
-`packaging/kobo/dev.sh` sets up the cross-compiler and the emulator and runs the app in it;
-see "E-ink" in [PLAN.md](PLAN.md).
+`packaging/kobo/dev.sh` sets up an emulated e-reader and runs the e-ink build in it, and
+`packaging/kobo/package.sh` cross-compiles the release archive; see "E-ink" in
+[PLAN.md](PLAN.md).
 
 ### Optional compiler cache
 
@@ -154,6 +168,7 @@ Assets produced:
 - Linux x86_64/aarch64: `.AppImage`, `.deb`, `.tar.gz`
 - macOS universal: `.dmg` and a CLI `.zip`
 - Windows x64: `.msi` and a portable `.zip`
+- Kobo e-readers: `-kobo.zip` (see above)
 - `SHA256SUMS.txt`
 
 Builds are unsigned: the macOS app is ad-hoc signed only, and the Windows packages have no

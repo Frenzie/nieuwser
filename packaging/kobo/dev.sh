@@ -8,8 +8,6 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=$ROOT/.eink
 EMULATOR=$WORK/eink-emulator
 EMULATOR_COMMIT=a991abe
-TOOLCHAIN=arm-kobo-linux-gnueabihf
-TOOLCHAIN_URL=https://github.com/koreader/koxtoolchain/releases/download/2026.08/kobo.tar.zst
 TARGET=armv7-unknown-linux-gnueabihf
 MACHINE=nieuwser
 # The emulator has no Libra 2. This model needs no dump from a real device: its firmware is
@@ -17,7 +15,8 @@ MACHINE=nieuwser
 MODEL=tolino-shine-5
 FIRMWARE=5.12.232736
 DEVICE_DIR=/mnt/onboard/.adds/nieuwser
-FONTS=${NIEUWSER_FONTS:-/usr/share/fonts/truetype/noto}
+# What package.sh stages for the release archive.
+STAGED=${CARGO_TARGET_DIR:-$ROOT/target}/kobo-package/root/.adds/nieuwser
 
 on_device() {
 	ssh -i "$EMULATOR/build/ssh/id_ed25519" -p 2222 -F /dev/null -o LogLevel=ERROR \
@@ -31,9 +30,6 @@ qmp() {
 setup() {
 	mkdir -p "$WORK"
 	rustup target add "$TARGET"
-	if [ ! -d "$WORK/x-tools/$TOOLCHAIN" ]; then
-		curl -L --fail "$TOOLCHAIN_URL" | tar --zstd -x -C "$WORK"
-	fi
 	if [ ! -d "$EMULATOR" ]; then
 		git clone https://github.com/katadelos/eink-emulator "$EMULATOR"
 		git -C "$EMULATOR" checkout -q "$EMULATOR_COMMIT"
@@ -47,25 +43,9 @@ setup() {
 	fi
 }
 
-build() {
-	PATH=$WORK/x-tools/$TOOLCHAIN/bin:$PATH \
-		CC_armv7_unknown_linux_gnueabihf=$TOOLCHAIN-gcc \
-		CXX_armv7_unknown_linux_gnueabihf=$TOOLCHAIN-g++ \
-		AR_armv7_unknown_linux_gnueabihf=$TOOLCHAIN-ar \
-		CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER=$TOOLCHAIN-gcc \
-		cargo build --release -p nieuwser --no-default-features --features eink \
-		--target "$TARGET" --manifest-path "$ROOT/Cargo.toml"
-}
-
-# Collects what goes into .adds/nieuwser on the reader.
+# Cross-compiles (fetching the toolchain the first time) and stages the reader's files.
 package() {
-	build
-	rm -rf "$WORK/package"
-	mkdir -p "$WORK/package/fonts"
-	cp "$ROOT/target/$TARGET/release/nieuwser" "$ROOT/packaging/kobo/nieuwser.sh" "$WORK/package/"
-	cp "$FONTS"/NotoSans-Regular.ttf "$FONTS"/NotoSans-Bold.ttf "$FONTS"/NotoSans-Italic.ttf \
-		"$FONTS"/NotoSans-BoldItalic.ttf "$WORK/package/fonts/"
-	echo "packaged in $WORK/package"
+	DIST=$WORK/dist "$ROOT/packaging/kobo/package.sh"
 }
 
 boot() {
@@ -84,7 +64,7 @@ deploy() {
 	package
 	stop
 	on_device "mkdir -p $DEVICE_DIR"
-	tar -C "$WORK/package" -c . | on_device "tar -C $DEVICE_DIR -x"
+	tar -C "$STAGED" -c . | on_device "tar -C $DEVICE_DIR -x"
 }
 
 run() {
@@ -93,7 +73,7 @@ run() {
 }
 
 case "${1:-}" in
-setup | build | package | boot | deploy | run | stop) "$1" ;;
+setup | package | boot | deploy | run | stop) "$1" ;;
 shell) shift && on_device "$@" ;;
 # shot FILE.png
 shot) qmp screendump "$2" >/dev/null && echo "$2" ;;
@@ -101,7 +81,7 @@ shot) qmp screendump "$2" >/dev/null && echo "$2" ;;
 tap) qmp tap "$2" "$3" >/dev/null ;;
 off) qmp quit >/dev/null ;;
 *)
-	echo "usage: $0 setup|build|package|boot|deploy|run|stop|shell [COMMAND]|shot FILE|tap X Y|off" >&2
+	echo "usage: $0 setup|package|boot|deploy|run|stop|shell [COMMAND]|shot FILE|tap X Y|off" >&2
 	exit 1
 	;;
 esac
