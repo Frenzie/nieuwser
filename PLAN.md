@@ -111,6 +111,7 @@ and moved with `←`/`→` (Shift for larger steps); they are exposed to assisti
 sliders. The hand-drawn controls (toolbar icon buttons, filter chips, shortcut key fields) are
 reachable with Tab, activate with Enter or Space, and show a focus ring; they take focus from
 Tab only, so clicking one never leaves a ring behind or moves focus away from the reader keys.
+The icon-only toolbar buttons show their label in a tooltip (Slint's `Tooltip`) on hover.
 The list can be filtered to all, unread-only, or read-only articles, and the
 chosen filter is remembered. The list reconciles rows by article ID instead of replacing the
 model, preserving scroll/selection across refreshes; the active row is kept in view when moving

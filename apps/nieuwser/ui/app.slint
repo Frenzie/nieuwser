@@ -317,6 +317,8 @@ component ToolbarIconButton inherits Rectangle {
     }
 
     if scope.has-focus : FocusRing { }
+
+    Tooltip { text: @markdown("\{root.label}"); }
 }
 
 component FilterChip inherits Rectangle {
