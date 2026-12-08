@@ -130,6 +130,7 @@ fn main() -> Result<()> {
     let ui = MainWindow::new()?;
     connect_on_screen_keyboard(&ui);
     ui.set_on_screen_keyboard(cfg!(feature = "eink"));
+    ui.global::<Theme>().set_eink(cfg!(feature = "eink"));
     // An e-reader's window is its screen; a size saved by a desktop must not apply.
     if cfg!(feature = "desktop") {
         apply_window_geometry(&store, &ui);
@@ -3765,6 +3766,26 @@ mod reader_layout_tests {
                 selected: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn eink_theme_is_black_on_white_whatever_the_color_mode() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.show().unwrap();
+        let theme = ui.global::<Theme>();
+        theme.set_eink(true);
+        ui.set_color_mode(ColorMode::Dark);
+        slint::platform::update_timers_and_animations();
+        assert!(!theme.get_dark());
+        let (black, white) = (
+            slint::Color::from_rgb_u8(0, 0, 0),
+            slint::Color::from_rgb_u8(255, 255, 255),
+        );
+        assert_eq!(theme.get_text(), black);
+        assert_eq!(theme.get_text_muted(), black);
+        assert_eq!(theme.get_surface(), white);
+        assert_eq!(theme.get_overlay(), white);
     }
 
     #[test]

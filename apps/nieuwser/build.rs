@@ -1,6 +1,11 @@
 fn main() {
     println!("cargo:rerun-if-changed=../../assets/app-icon/nieuwser.ico");
-    let config = slint_build::CompilerConfiguration::new().with_edition((1, 19));
+    let mut config = slint_build::CompilerConfiguration::new().with_edition((1, 19));
+    // Of the widget styles, this one draws its fields with solid dark outlines, which an
+    // e-ink panel needs; the default one uses pale grays.
+    if std::env::var_os("CARGO_FEATURE_EINK").is_some() {
+        config = config.with_style("material".into());
+    }
     slint_build::compile_with_config("ui/app.slint", config).unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();

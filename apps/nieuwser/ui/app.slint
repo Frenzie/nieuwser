@@ -54,28 +54,32 @@ export struct ReaderBlock {
 export global Theme {
     // With `ColorScheme.unknown` the widget style follows the operating system, and the only
     // view of the scheme it picked is the palette it paints with.
-    out property <bool> dark: Palette.color-scheme == ColorScheme.unknown
+    // E-ink: black on white, one gray for the selection, no shadows or dimming. Mid-grays and
+    // low-contrast text look washed out on those panels.
+    in property <bool> eink;
+    out property <bool> dark: !eink && (Palette.color-scheme == ColorScheme.unknown
         ? Palette.background.to-oklch().lightness < 0.5
-        : Palette.color-scheme == ColorScheme.dark;
-    out property <color> bg: dark ? #171715 : #f7f7f5;
-    out property <color> surface: dark ? #1f1f1c : #ffffff;
-    out property <color> surface-alt: dark ? #242420 : #fbfbf9;
-    out property <color> block: dark ? #242420 : #f4f4f1;
-    out property <color> text: dark ? #e8e8e2 : #242422;
-    out property <color> text-muted: dark ? #a3a39a : #6b6b66;
-    out property <color> text-faint: dark ? #7c7c74 : #999990;
-    out property <color> border: dark ? #34342f : #e2e2de;
-    out property <color> scrollbar-thumb: dark ? #ffffff14 : #00000073;
-    out property <color> scrollbar-track: dark ? #2c2c2c : #f0f0f0;
-    out property <color> divider: dark ? #2b2b27 : #ecece8;
-    out property <color> feed-selected: dark ? #2b3a4d : #e6edf7;
-    out property <color> article-selected: dark ? #263141 : #eef3fa;
-    out property <color> accent: dark ? #7ea6e0 : #4a6fa5;
-    out property <color> settings-border: dark ? #3a3a34 : #d8d8d2;
-    out property <color> danger: dark ? #e07a6f : #b03a2e;
-    out property <color> warning: dark ? #d9b36a : #8a6d3b;
-    out property <color> overlay: dark ? #00000099 : #00000066;
-    out property <color> star: #c49a23;
+        : Palette.color-scheme == ColorScheme.dark);
+    out property <color> bg: eink ? #ffffff : dark ? #171715 : #f7f7f5;
+    out property <color> surface: eink ? #ffffff : dark ? #1f1f1c : #ffffff;
+    out property <color> surface-alt: eink ? #ffffff : dark ? #242420 : #fbfbf9;
+    out property <color> block: eink ? #ffffff : dark ? #242420 : #f4f4f1;
+    out property <color> text: eink ? #000000 : dark ? #e8e8e2 : #242422;
+    out property <color> text-muted: eink ? #000000 : dark ? #a3a39a : #6b6b66;
+    out property <color> text-faint: eink ? #000000 : dark ? #7c7c74 : #999990;
+    out property <color> border: eink ? #000000 : dark ? #34342f : #e2e2de;
+    out property <color> scrollbar-thumb: eink ? #000000 : dark ? #ffffff14 : #00000073;
+    out property <color> scrollbar-track: eink ? #ffffff : dark ? #2c2c2c : #f0f0f0;
+    out property <color> divider: eink ? #000000 : dark ? #2b2b27 : #ecece8;
+    out property <color> feed-selected: eink ? #d9d9d9 : dark ? #2b3a4d : #e6edf7;
+    out property <color> article-selected: eink ? #d9d9d9 : dark ? #263141 : #eef3fa;
+    out property <color> accent: eink ? #000000 : dark ? #7ea6e0 : #4a6fa5;
+    out property <color> settings-border: eink ? #000000 : dark ? #3a3a34 : #d8d8d2;
+    out property <color> danger: eink ? #000000 : dark ? #e07a6f : #b03a2e;
+    out property <color> warning: eink ? #000000 : dark ? #d9b36a : #8a6d3b;
+    out property <color> overlay: eink ? #ffffff : dark ? #00000099 : #00000066;
+    out property <color> star: eink ? #000000 : #c49a23;
+    out property <color> shadow: eink ? transparent : #00000030;
 }
 
 export global ReaderStyle {
@@ -217,6 +221,8 @@ component ScrollFade inherits Rectangle {
     in property <length> content-height;
     in property <length> fade-height: 24px;
     private property <length> edge: Math.min(root.fade-height, root.height / 2);
+    // Fading text is gray text, which e-ink shows poorly.
+    visible: !Theme.eink;
 
     background: transparent;
 
@@ -588,7 +594,7 @@ component NavHint inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.surface;
-    drop-shadow-color: #00000030;
+    drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 2px;
 
@@ -686,7 +692,7 @@ component PullToRefresh inherits Rectangle {
             border-width: 1px;
             border-color: Theme.border;
             background: Theme.surface;
-            drop-shadow-color: #00000030;
+            drop-shadow-color: Theme.shadow;
             drop-shadow-blur: 8px;
             drop-shadow-offset-y: 2px;
             animate y { duration: root.pulling ? 0ms : 150ms; easing: ease-out; }
@@ -714,7 +720,7 @@ component UndoToast inherits Rectangle {
     border-width: 1px;
     border-color: Theme.border;
     background: Theme.surface;
-    drop-shadow-color: #00000030;
+    drop-shadow-color: Theme.shadow;
     drop-shadow-blur: 8px;
     drop-shadow-offset-y: 2px;
     accessible-role: none;
@@ -1048,7 +1054,8 @@ export component MainWindow inherits Window {
     }
 
     function apply-color-mode() {
-        Palette.color-scheme = root.color-mode == ColorMode.dark ? ColorScheme.dark
+        Palette.color-scheme = Theme.eink ? ColorScheme.light
+            : root.color-mode == ColorMode.dark ? ColorScheme.dark
             : root.color-mode == ColorMode.light ? ColorScheme.light
             : ColorScheme.unknown;
     }
@@ -2307,7 +2314,7 @@ export component MainWindow inherits Window {
         y: 53px;
         width: root.width;
         height: root.height - 53px;
-        background: #00000066;
+        background: Theme.overlay;
 
         TouchArea {
             width: parent.width;
@@ -2622,7 +2629,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                CheckBox {
+                if !Theme.eink : CheckBox {
                     text: "Mark articles read when opened externally";
                     checked <=> root.mark-read-on-open-browser;
                     toggled => {
@@ -2630,7 +2637,7 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                HorizontalLayout {
+                if !Theme.eink : HorizontalLayout {
                     spacing: 8px;
 
                     Text {
@@ -2666,13 +2673,13 @@ export component MainWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                 }
 
-                Text {
+                if !Theme.eink : Text {
                     text: "External program (Shift+O): {} is the article URL; leave empty to hide.";
                     color: Theme.text-muted;
                     font-size: 0.8rem;
                     wrap: word-wrap;
                 }
-                LineEdit {
+                if !Theme.eink : LineEdit {
                     text <=> root.open-with-command;
                     placeholder-text: "mpv --force-window=yes {}";
                     changed has-focus => {
@@ -2741,7 +2748,7 @@ export component MainWindow inherits Window {
                     wrap: word-wrap;
                 }
 
-                Button {
+                if !Theme.eink : Button {
                     text: "Keyboard shortcuts…";
                     enabled: !root.settings-busy;
                     clicked => { root.open-shortcuts(); }

@@ -327,6 +327,11 @@ roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds
   while a text field has the focus; its keys become key events for that field. The settings
   dialog shrinks above it and scrolls the focused field into view. The text cursor does not
   blink on e-ink (`cursor_flash_cycle`).
+- Look: `Theme.eink`, set in the e-ink build, makes the palette black on white with one light
+  gray for the selection, and removes shadows, the dimming behind dialogs and drawers, and the
+  scroll fades. The build uses Slint's `material` widget style, whose fields have solid dark
+  outlines (chosen in `build.rs`; the default style's outlines are pale gray). Settings with
+  no use on a reader are hidden: theme, external program, keyboard shortcuts.
 - Fonts come from `fonts/` next to the binary (`NIEUWSER_FONT_DIR` overrides).
 - `getauxval` is defined in the binary on ARM, because the `kobo` toolchain's glibc lacks it.
 - `packaging/kobo/nieuwser.sh` is the launcher: it stops Nickel, runs the app with its data in
@@ -506,8 +511,7 @@ Kindle (the app runs over the vendor framework):
 - Scale factor about 2 at 300 dpi; the compact layout then applies unchanged.
   `MinimalSoftwareWindow` ignores the window's minimum size.
 - Still needed: no animations or live swipe previews, page-based reader movement instead of
-  pixel scrolling, a forced light high-contrast palette, larger touch targets, nothing that
-  depends on hover or double-click, and the shortcut editor hidden.
+  pixel scrolling, larger touch targets, and nothing that depends on hover or double-click.
 - The on-screen keyboard has one Latin layout. Signing in from the reader has not been tried
   against a server.
 - Cap memory: the image cache can reach ~190 MB worst case and the reader cache is
