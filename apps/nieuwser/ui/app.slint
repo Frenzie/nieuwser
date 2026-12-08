@@ -481,6 +481,83 @@ component ShortcutRow inherits Rectangle {
     }
 }
 
+component KeyCap inherits Rectangle {
+    in property <string> text;
+
+    width: Math.max(self.height, label.preferred-width + 12px);
+    height: 1.467rem;
+    border-radius: 4px;
+    // The darker rim shows as a thicker bottom edge, like the side of a key.
+    background: Theme.border;
+
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 4px;
+        border-radius: 3px;
+        background: Theme.block;
+
+        label := Text {
+            text: root.text;
+            color: Theme.text;
+            font-family: "monospace";
+            font-size: 0.733rem;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// One line of the shortcut help: the keys as caps, or a gesture as plain text.
+component HelpRow inherits HorizontalLayout {
+    in property <string> modifier;
+    in property <[string]> keys;
+    in property <string> gesture;
+    in property <string> text;
+
+    min-height: 1.467rem;
+    spacing: 8px;
+
+    HorizontalLayout {
+        width: 10rem;
+        alignment: start;
+        spacing: 4px;
+
+        if root.gesture != "" : Text {
+            text: root.gesture;
+            color: Theme.accent;
+            font-size: 0.8rem;
+            vertical-alignment: center;
+        }
+        if root.modifier != "" : KeyCap { text: root.modifier; }
+        if root.modifier != "" : Text {
+            text: "+";
+            color: Theme.text-faint;
+            font-size: 0.8rem;
+            vertical-alignment: center;
+        }
+        for key[i] in root.keys : HorizontalLayout {
+            spacing: 4px;
+            if i > 0 : Text {
+                text: "/";
+                color: Theme.text-faint;
+                font-size: 0.8rem;
+                vertical-alignment: center;
+            }
+            KeyCap { text: key; }
+        }
+    }
+
+    Text {
+        text: root.text;
+        color: Theme.text-muted;
+        font-size: 0.8rem;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
 component SelectionContext inherits ContextMenuArea {
     in property <bool> has-selection;
     callback open-requested();
@@ -2752,19 +2829,19 @@ export component MainWindow inherits Window {
 
                             VerticalLayout {
                                 spacing: 5px;
-                                HorizontalLayout { Text { text: "↑ / ↓"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll; ×3 at top/bottom for previous / next"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "PageUp / PageDown"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll by page; ×3 at edges for previous / next"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Space / Shift+Space"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Scroll by page; ×3 at edges for next / previous"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Swipe ↑ / ↓"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Next / previous at reader end (compact)"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Swipe →"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Back to article list (compact reader)"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Ctrl + / − / 0"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Zoom the article in / out / reset"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Home / End"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Reader start / end"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Ctrl+O"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open in browser"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Shift+O"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Open with the configured program"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Ctrl+A"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Select all articles in the current view"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Shift+↑ / ↓"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Extend article selection in the list"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "Esc"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Close dialog, drawer, or reader"; color: Theme.text-muted; font-size: 0.8rem; } }
-                                HorizontalLayout { Text { text: "?"; width: 8.667rem; color: Theme.accent; font-family: "monospace"; font-size: 0.8rem; } Text { text: "Show this help"; color: Theme.text-muted; font-size: 0.8rem; } }
+                                HelpRow { keys: ["↑", "↓"]; text: "Scroll; ×3 at top/bottom for previous / next"; }
+                                HelpRow { keys: ["PageUp", "PageDown"]; text: "Scroll by page; ×3 at edges for previous / next"; }
+                                HelpRow { keys: ["Space", "Shift+Space"]; text: "Scroll by page; ×3 at edges for next / previous"; }
+                                HelpRow { gesture: "Swipe ↑ / ↓"; text: "Next / previous at reader end (compact)"; }
+                                HelpRow { gesture: "Swipe →"; text: "Back to article list (compact reader)"; }
+                                HelpRow { modifier: "Ctrl"; keys: ["+", "−", "0"]; text: "Zoom the article in / out / reset"; }
+                                HelpRow { keys: ["Home", "End"]; text: "Reader start / end"; }
+                                HelpRow { modifier: "Ctrl"; keys: ["O"]; text: "Open in browser"; }
+                                HelpRow { modifier: "Shift"; keys: ["O"]; text: "Open with the configured program"; }
+                                HelpRow { modifier: "Ctrl"; keys: ["A"]; text: "Select all articles in the current view"; }
+                                HelpRow { modifier: "Shift"; keys: ["↑", "↓"]; text: "Extend article selection in the list"; }
+                                HelpRow { keys: ["Esc"]; text: "Close dialog, drawer, or reader"; }
+                                HelpRow { keys: ["?"]; text: "Show this help"; }
                             }
                         }
                     }

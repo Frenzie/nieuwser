@@ -164,7 +164,8 @@ Keyboard-first: `j` next article, `k` previous, `↑`/`↓` scroll the reader, `
 articles in the current view, `Shift+↑`/`Shift+↓` extend the selected range in the list, `Esc`
 close settings,
 close the compact feed drawer, or return from the compact reader to the article list, `Ctrl+Z`
-undo explicit read/star actions (session-scoped), and `?` opens the shortcut help. Mark-all-read
+undo explicit read/star actions (session-scoped), and `?` opens the shortcut help. The help
+draws the fixed keys as key caps (`KeyCap`/`HelpRow`) and gestures as plain text. Mark-all-read
 asks for confirmation. The five command keys are editable from Settings → Keyboard shortcuts;
 bindings are stored in SQLite. Reader/navigation keys are fixed. In both layouts, three quick
 presses of Space/`↓`/PageDown advance to the next article once the reader is at the bottom, and
