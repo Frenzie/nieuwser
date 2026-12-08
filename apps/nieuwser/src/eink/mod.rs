@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use slint::platform::software_renderer::{
-    MinimalSoftwareWindow, PremultipliedRgbaColor, RepaintBufferType, Rgb565Pixel,
-    SoftwareRenderer, TargetPixel,
+    MinimalSoftwareWindow, PremultipliedRgbaColor, RenderingRotation, RepaintBufferType,
+    Rgb565Pixel, SoftwareRenderer, TargetPixel,
 };
 use slint::platform::{EventLoopProxy, Key, PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{EventLoopError, LogicalPosition, PhysicalSize, PlatformError};
@@ -96,8 +96,28 @@ fn logging() -> bool {
     *LOGGING
 }
 
-/// Opens every input device: the touch screen, and the ones with the buttons.
-fn open_inputs(panel: &Panel) -> Vec<InputDevice> {
+/// The window's size in pixels when the screen is shown at `rotation`.
+fn window_size(panel: &Panel, rotation: u32) -> (u32, u32) {
+    if panel.turns(rotation) % 2 == 1 {
+        (panel.height, panel.width)
+    } else {
+        (panel.width, panel.height)
+    }
+}
+
+/// Points a touch decoder at the screen as it is shown at `rotation`.
+fn orient(orientation: &mut Orientation, panel: &Panel, rotation: u32) {
+    let layout = panel.layout(rotation);
+    let (width, height) = window_size(panel, rotation);
+    orientation.swap_axes = layout.swap_axes;
+    orientation.mirror_x = layout.mirror_x;
+    orientation.mirror_y = layout.mirror_y;
+    orientation.screen_width = width as i32;
+    orientation.screen_height = height as i32;
+}
+
+/// Opens every input device: the touch screen, and the ones with the buttons and sensors.
+fn open_inputs(panel: &Panel, rotation: u32) -> Vec<InputDevice> {
     let Ok(entries) = std::fs::read_dir("/dev/input") else {
         return Vec::new();
     };
@@ -128,15 +148,12 @@ fn open_inputs(panel: &Panel) -> Vec<InputDevice> {
             }
         };
         let (max_x, max_y) = (maximum(ABS_MT_POSITION_X), maximum(ABS_MT_POSITION_Y));
-        let orientation = Orientation {
-            swap_axes: panel.layout.swap_axes,
-            mirror_x: panel.layout.mirror_x,
-            mirror_y: panel.layout.mirror_y,
+        let mut orientation = Orientation {
             max_x,
             max_y,
-            screen_width: panel.width as i32,
-            screen_height: panel.height as i32,
+            ..Default::default()
         };
+        orient(&mut orientation, panel, rotation);
         let event = path.file_name().unwrap_or_default().to_string_lossy();
         let name = std::fs::read_to_string(format!("/sys/class/input/{event}/device/name"))
             .map_or_else(|_| event.to_string(), |name| name.trim().to_owned());
@@ -168,6 +185,8 @@ type Dirty = (i32, i32, u32, u32);
 
 struct Screen {
     panel: Panel,
+    /// Quarter turns clockwise at which the window is drawn into the framebuffer.
+    turns: u32,
     pages: u32,
     drawn: bool,
 }
@@ -176,6 +195,12 @@ impl Screen {
     /// Draws the window and refreshes the part of the screen that changed.
     fn draw(&mut self, renderer: &SoftwareRenderer) {
         let panel = &mut self.panel;
+        renderer.set_rendering_rotation(match self.turns {
+            1 => RenderingRotation::Rotate90,
+            2 => RenderingRotation::Rotate180,
+            3 => RenderingRotation::Rotate270,
+            _ => RenderingRotation::NoRotation,
+        });
         let dirty = match panel.bpp {
             8 => render::<Gray8>(panel, renderer),
             16 => render::<Rgb565Pixel>(panel, renderer),
@@ -265,7 +290,10 @@ struct Platform {
     shared: Arc<Shared>,
     wake_read: RawFd,
     scale: f32,
-    swap_page_buttons: bool,
+    /// The rotation the screen is shown at, in the framebuffer's numbering.
+    rotation: Cell<u32>,
+    /// Whether the rotation was fixed by `NIEUWSER_EINK_ROTATION`.
+    rotation_locked: bool,
     started: Instant,
     unsettled_since: Cell<Option<Instant>>,
 }
@@ -282,6 +310,23 @@ impl Platform {
         self.unsettled_since.set(None);
         self.window
             .draw_if_needed(|renderer| self.screen.borrow_mut().draw(renderer));
+    }
+
+    /// Turns the picture, touch, and page buttons to suit the reader being held differently.
+    /// The framebuffer keeps its rotation; the window is drawn turned into it.
+    fn rotate(&self, rotation: u32) {
+        self.rotation.set(rotation);
+        let mut screen = self.screen.borrow_mut();
+        screen.turns = screen.panel.turns(rotation);
+        // Flash, or the old picture ghosts through the new one.
+        screen.drawn = false;
+        for input in self.inputs.borrow_mut().iter_mut() {
+            orient(&mut input.decoder.orientation, &screen.panel, rotation);
+        }
+        let (width, height) = window_size(&screen.panel, rotation);
+        drop(screen);
+        self.window.set_size(PhysicalSize::new(width, height));
+        self.window.request_redraw();
     }
 
     fn dispatch(&self, event: Event) {
@@ -311,9 +356,18 @@ impl Platform {
                     self.shared.quit.store(true, Ordering::SeqCst);
                 }
             }
+            Event::Tilt(tilt) => {
+                let rotation = self.screen.borrow().panel.rotation_for(tilt);
+                if let Some(rotation) = rotation.filter(|_| !self.rotation_locked)
+                    && rotation != self.rotation.get()
+                {
+                    self.rotate(rotation);
+                }
+            }
             Event::Button(button, pressed) => {
                 // Held the other way up, the upper button is the other one.
-                let text: slint::SharedString = match (button, self.swap_page_buttons) {
+                let layout = self.screen.borrow().panel.layout(self.rotation.get());
+                let text: slint::SharedString = match (button, layout.swap_page_buttons) {
                     (Button::PageBack, false) | (Button::PageForward, true) => Key::PageUp,
                     (Button::PageForward, false) | (Button::PageBack, true) => Key::PageDown,
                     _ => Key::Escape,
@@ -446,8 +500,14 @@ impl slint::platform::Platform for Platform {
 /// Makes this the platform Slint uses. Call before creating the window.
 pub fn install() -> Result<()> {
     let panel = Panel::open()?;
+    // Starts the way the reader's software left the screen, which is how it is being held.
+    let locked = std::env::var("NIEUWSER_EINK_ROTATION")
+        .ok()
+        .and_then(|rotation| rotation.parse::<u32>().ok())
+        .filter(|rotation| *rotation < 4);
+    let rotation = locked.unwrap_or(panel.rotation);
     let inputs = if panel.has_touch() {
-        open_inputs(&panel)
+        open_inputs(&panel, rotation)
     } else {
         Vec::new()
     };
@@ -471,9 +531,10 @@ pub fn install() -> Result<()> {
     }
 
     let window = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
-    window.set_size(PhysicalSize::new(panel.width, panel.height));
-    let swap_page_buttons = panel.layout.swap_page_buttons;
+    let (width, height) = window_size(&panel, rotation);
+    window.set_size(PhysicalSize::new(width, height));
     let screen = Screen {
+        turns: panel.turns(rotation),
         panel,
         pages: 0,
         drawn: false,
@@ -489,7 +550,8 @@ pub fn install() -> Result<()> {
         }),
         wake_read: pipe[0],
         scale,
-        swap_page_buttons,
+        rotation: Cell::new(rotation),
+        rotation_locked: locked.is_some(),
         started: Instant::now(),
         unsettled_since: Cell::new(None),
     };

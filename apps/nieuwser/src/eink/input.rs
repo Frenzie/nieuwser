@@ -3,6 +3,11 @@
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
+const EV_MSC: u16 = 4;
+const MSC_RAW: u16 = 3;
+/// The first of the four values Kobo's motion sensors send as `MSC_RAW`: held with the top
+/// edge down, then up, to the right, and to the left.
+const GSENSOR_PORTRAIT_DOWN: i32 = 0x17;
 pub const EV_ABS: u16 = 3;
 const SYN_REPORT: u16 = 0;
 const ABS_X: u16 = 0x00;
@@ -41,6 +46,8 @@ pub enum Button {
 pub enum Event {
     Touch(Touch),
     Button(Button, bool),
+    /// How the reader is held: 0 to 3 for the top edge down, up, to the right, to the left.
+    Tilt(u8),
 }
 
 /// How the panel's coordinates map to the upright screen.
@@ -91,7 +98,7 @@ impl Orientation {
 /// and single-touch `ABS_X`/`ABS_Y` with pressure.
 #[derive(Default)]
 pub struct Decoder {
-    orientation: Orientation,
+    pub orientation: Orientation,
     uses_slots: bool,
     /// The slot, or without slots the tracking ID, that following positions belong to.
     current: i32,
@@ -164,6 +171,11 @@ impl Decoder {
                 // Value 2 is key repeat.
                 if value < 2 {
                     return Some(Event::Button(button, value == 1));
+                }
+            }
+            (EV_MSC, MSC_RAW) => {
+                if (0..4).contains(&(value - GSENSOR_PORTRAIT_DOWN)) {
+                    return Some(Event::Tilt((value - GSENSOR_PORTRAIT_DOWN) as u8));
                 }
             }
             (EV_SYN, SYN_REPORT) => return self.report(),
@@ -315,6 +327,22 @@ mod tests {
             ..upright()
         };
         assert_eq!(fine.to_screen(2527, 3359), (1263, 1679));
+    }
+
+    #[test]
+    fn motion_sensor_reports_how_the_reader_is_held() {
+        let mut decoder = Decoder::new(upright());
+        let events = run(
+            &mut decoder,
+            &[
+                (EV_MSC, MSC_RAW, 0x18),
+                (EV_SYN, SYN_REPORT, 0),
+                (EV_MSC, MSC_RAW, 0x1a),
+                // Face up and face down say nothing about the rotation.
+                (EV_MSC, MSC_RAW, 0x1b),
+            ],
+        );
+        assert_eq!(events, [Event::Tilt(1), Event::Tilt(3)]);
     }
 
     #[test]

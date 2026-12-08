@@ -314,6 +314,13 @@ roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds
   has a table keyed on the model number from `/mnt/onboard/.kobo/version` with one row for
   the Libra 2 and a default.
 - A profile copied from a desktop carries that window's size; the e-ink build ignores it.
+- Auto-rotation: Kobo's motion sensors report how the reader is held as `EV_MSC`/`MSC_RAW`
+  values (0x17 to 0x1a), which a per-model table turns into a rotation (the Libra 2's is
+  Plato's). The framebuffer's rotation is never changed, since the kernels differ in how they
+  take that; the window is drawn turned with the software renderer's `RenderingRotation`, and
+  the touch layout and page buttons are recomputed. `NIEUWSER_EINK_ROTATION=0..3` fixes the
+  rotation instead. Turned drawing and touch were tried in the emulator by forcing a rotation;
+  the sensor itself needs a real reader.
 - Buttons: power and sleep cover quit, page buttons send PageUp/PageDown, home sends Escape.
 - On-screen keyboard: `ui/virtual_keyboard.slint`, adapted from Slint's `virtual_keyboard`
   example (MIT). The `on-screen-keyboard` window property, set in the e-ink build, shows it

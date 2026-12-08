@@ -180,6 +180,9 @@ struct Model {
     portrait: u32,
     /// The rotation at which both touch axes are mirrored.
     mirror_both: u32,
+    /// The rotation to show when the motion sensor reports the reader held with its top
+    /// edge down, up, to the right, and to the left; `None` without such a sensor.
+    tilts: Option<[u32; 4]>,
 }
 
 /// How to turn touch coordinates and page buttons into the screen's, at one rotation.
@@ -203,6 +206,40 @@ impl Model {
             swap_page_buttons: from_portrait == 2 || from_portrait == 3,
         }
     }
+
+    /// How many quarter turns clockwise the window has to be drawn at to read upright at
+    /// rotation `to` when the framebuffer is at rotation `from`.
+    fn turns(&self, from: u32, to: u32) -> u32 {
+        // A spot on the glass has a position in either orientation, known from the touch
+        // layout; the turn is the one that takes the second position to the first.
+        const MAX: i32 = 3;
+        let at = |rotation, (mut x, mut y): (i32, i32)| {
+            let layout = self.layout(rotation);
+            if layout.swap_axes {
+                (x, y) = (y, x);
+            }
+            if layout.mirror_x {
+                x = MAX - x;
+            }
+            if layout.mirror_y {
+                y = MAX - y;
+            }
+            (x, y)
+        };
+        let turned = |turns, (x, y): (i32, i32)| match turns {
+            1 => (MAX - y, x),
+            2 => (MAX - x, MAX - y),
+            3 => (y, MAX - x),
+            _ => (x, y),
+        };
+        (0..4)
+            .find(|&turns| {
+                [(0, 0), (1, 0)]
+                    .iter()
+                    .all(|&spot| turned(turns, at(to, spot)) == at(from, spot))
+            })
+            .unwrap_or(0)
+    }
 }
 
 /// Looks the reader up by the model number that ends the serial line in `.kobo/version`.
@@ -214,12 +251,14 @@ fn model() -> Model {
             name: "Kobo Libra 2",
             portrait: 1,
             mirror_both: 3,
+            tilts: Some([3, 1, 0, 2]),
         },
         // The most common arrangement; checked on a Clara BW / Tolino Shine 5.
         _ => Model {
             name: "Kobo",
             portrait: 3,
             mirror_both: 2,
+            tilts: None,
         },
     }
 }
@@ -236,7 +275,9 @@ pub struct Panel {
     /// Whether 32-bit pixels start with red rather than blue.
     pub red_first: bool,
     pub dpi: u32,
-    pub layout: Layout,
+    model: Model,
+    /// The framebuffer's rotation, which stays as the reader's software left it.
+    pub rotation: u32,
     marker: u32,
 }
 
@@ -272,7 +313,14 @@ impl Panel {
             bpp: 8,
             red_first: false,
             dpi: 300,
-            layout: Layout::default(),
+            // Stands in for a reader held upright.
+            model: Model {
+                name: "",
+                portrait: 1,
+                mirror_both: 3,
+                tilts: None,
+            },
+            rotation: 1,
             marker: 0,
         })
     }
@@ -353,9 +401,25 @@ impl Panel {
             bpp: var.bits_per_pixel,
             red_first: var.red.offset == 0,
             dpi,
-            layout: model.layout(var.rotate),
+            model,
+            rotation: var.rotate,
             marker: 0,
         })
+    }
+
+    /// How touch and buttons map to the screen when it is shown at `rotation`.
+    pub fn layout(&self, rotation: u32) -> Layout {
+        self.model.layout(rotation)
+    }
+
+    /// The quarter turns clockwise to draw at so that the screen reads upright at `rotation`.
+    pub fn turns(&self, rotation: u32) -> u32 {
+        self.model.turns(self.rotation, rotation)
+    }
+
+    /// The rotation that suits how the motion sensor says the reader is held.
+    pub fn rotation_for(&self, tilt: u8) -> Option<u32> {
+        self.model.tilts?.get(tilt as usize).copied()
     }
 
     pub fn has_touch(&self) -> bool {
@@ -476,6 +540,7 @@ mod tests {
             name: "",
             portrait: 1,
             mirror_both: 3,
+            tilts: None,
         };
         let upright = Layout {
             swap_axes: true,
@@ -497,10 +562,19 @@ mod tests {
         };
         assert_eq!(libra.layout(0), landscape);
 
+        // Drawing turned: landscape is a quarter turn to the left of upright, the other
+        // portrait a half turn, and turns add up.
+        assert_eq!(libra.turns(1, 1), 0);
+        assert_eq!(libra.turns(1, 0), 3);
+        assert_eq!(libra.turns(1, 3), 2);
+        assert_eq!(libra.turns(3, 1), 2);
+        assert_eq!(libra.turns(3, 0), 1);
+
         let common = Model {
             name: "",
             portrait: 3,
             mirror_both: 2,
+            tilts: None,
         };
         let upright = Layout {
             swap_axes: true,
