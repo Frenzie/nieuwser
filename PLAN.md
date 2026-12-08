@@ -102,8 +102,13 @@ Adaptive three-pane layout: feed tree with unread counts, article list, reader p
 Below 900 px the same panes switch to a single-pane layout: the article list and reader fill
 the window, the feed tree becomes a drawer opened from the list header, and the reader gets a
 back button. Escape closes the drawer or returns from the reader to the list. The article list
-loads 300 items at a time with a "Load more" button; empty states and a minimum window size keep
-the layout usable. The list can be filtered to all, unread-only, or read-only articles, and the
+loads 300 items at a time and fetches the next page automatically when the list is scrolled to
+within ten rows of its end (a page that fails or adds nothing is retried only after the next
+scroll); empty states and a minimum window size keep the layout usable. The feed tree, article
+list, and reader fade into the pane background at an edge that has more content beyond it. The
+pane dividers can be dragged, double-clicked to restore the default width, or focused with Tab
+and moved with `←`/`→` (Shift for larger steps); they are exposed to assistive technology as
+sliders. The list can be filtered to all, unread-only, or read-only articles, and the
 chosen filter is remembered. The list reconciles rows by article ID instead of replacing the
 model, preserving scroll/selection across refreshes; the active row is kept in view when moving
 with `j`/`k`. Feed unread counts are right-aligned in a fixed-width column. Window size and

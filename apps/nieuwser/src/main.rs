@@ -3609,6 +3609,155 @@ mod reader_layout_tests {
         );
     }
 
+    fn list_rows(count: usize) -> Vec<ArticleRow> {
+        (0..count)
+            .map(|index| ArticleRow {
+                id: format!("{index}").into(),
+                title: format!("Article {index}").into(),
+                feed: "Feed".into(),
+                time: "now".into(),
+                read: false,
+                starred: false,
+                selected: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn article_list_loads_more_near_its_end() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1000, 800));
+        let model = Rc::new(VecModel::from(list_rows(100)));
+        ui.set_articles(ModelRc::from(model.clone()));
+        ui.set_has_more_articles(true);
+        let calls = Rc::new(Cell::new(0));
+        // The first page request fails (adds nothing); later ones append a page.
+        ui.on_load_more({
+            let calls = calls.clone();
+            let model = model.clone();
+            move || {
+                calls.set(calls.get() + 1);
+                if calls.get() > 1 {
+                    model.extend(list_rows(100));
+                }
+            }
+        });
+        ui.show().unwrap();
+        let settle = || {
+            for _ in 0..3 {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+            }
+        };
+        settle();
+        assert_eq!(calls.get(), 0, "the top of a long list must not load more");
+
+        ui.set_article_content_y(-100.0 * 64.0);
+        settle();
+        assert_eq!(calls.get(), 1, "scrolling near the end loads the next page");
+        settle();
+        assert_eq!(
+            calls.get(),
+            1,
+            "a page that added nothing is not retried by itself"
+        );
+
+        ui.set_article_content_y(-100.0 * 64.0 + 10.0);
+        settle();
+        assert_eq!(calls.get(), 2, "scrolling again retries");
+        assert_eq!(model.row_count(), 200);
+        settle();
+        assert_eq!(calls.get(), 2, "the longer list is no longer near its end");
+
+        ui.set_has_more_articles(false);
+        ui.set_article_content_y(-200.0 * 64.0);
+        settle();
+        assert_eq!(calls.get(), 2, "nothing loads once the list is complete");
+    }
+
+    #[test]
+    fn splitter_resizes_by_drag_keyboard_and_double_click() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1200, 800));
+        ui.set_feed_width(260.0);
+        ui.set_list_width(400.0);
+        let saves = Rc::new(Cell::new(0));
+        ui.on_save_pane_widths({
+            let saves = saves.clone();
+            move |_, _| saves.set(saves.get() + 1)
+        });
+        ui.show().unwrap();
+        slint::platform::update_timers_and_animations();
+        let _ = ui.window().take_snapshot();
+
+        let pos = |x: f32| slint::LogicalPosition::new(x, 400.0);
+        let pointer = |event| {
+            ui.window().dispatch_event(event);
+            slint::platform::update_timers_and_animations();
+        };
+        let left = slint::platform::PointerEventButton::Left;
+        let press = |x: f32| {
+            pointer(slint::platform::WindowEvent::PointerPressed {
+                position: pos(x),
+                button: left,
+            })
+        };
+        let release = |x: f32| {
+            pointer(slint::platform::WindowEvent::PointerReleased {
+                position: pos(x),
+                button: left,
+            })
+        };
+        let move_to =
+            |x: f32| pointer(slint::platform::WindowEvent::PointerMoved { position: pos(x) });
+
+        // Drag the feed divider 40px right, then far left to hit the minimum.
+        press(263.0);
+        move_to(303.0);
+        assert_eq!(ui.get_feed_width(), 300.0);
+        move_to(20.0);
+        assert_eq!(ui.get_feed_width(), 160.0);
+        release(20.0);
+        assert_eq!(saves.get(), 1);
+
+        // Double-click restores the default width.
+        slint::platform::update_timers_and_animations();
+        press(163.0);
+        release(163.0);
+        press(163.0);
+        release(163.0);
+        assert_eq!(ui.get_feed_width(), 260.0);
+
+        // Tab from the window's root reaches the feed divider first; arrows resize it.
+        let saved = saves.get();
+        let key = |text: slint::SharedString, pressed: bool| {
+            ui.window().dispatch_event(if pressed {
+                slint::platform::WindowEvent::KeyPressed { text }
+            } else {
+                slint::platform::WindowEvent::KeyReleased { text }
+            });
+            slint::platform::update_timers_and_animations();
+        };
+        let right: slint::SharedString = slint::platform::Key::RightArrow.into();
+        let mut reached = false;
+        for _ in 0..12 {
+            key(slint::platform::Key::Tab.into(), true);
+            key(slint::platform::Key::Tab.into(), false);
+            let before = ui.get_feed_width() + ui.get_list_width();
+            key(right.clone(), true);
+            key(right.clone(), false);
+            if ui.get_feed_width() + ui.get_list_width() != before {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "Tab should reach a pane divider");
+        assert_eq!(ui.get_feed_width() + ui.get_list_width(), 676.0);
+        assert_eq!(saves.get(), saved + 1);
+    }
+
     fn test_item(
         id: &str,
         timestamp_usec: i64,

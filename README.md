@@ -44,8 +44,9 @@ The surrounding feed list is illustrative demo data.
   from Nieuwser.
 - Customizable command keys for next/previous, read, star, and open-in-browser via
   Settings → Keyboard shortcuts.
-- Resizable panes in the wide layout (drag the dividers) and right-click menus for feeds and
-  articles, including bulk read/star actions on multi-selected articles (`Ctrl`/`Shift`+click).
+- Resizable panes in the wide layout (drag the dividers, double-click one to reset it, or Tab to
+  it and use `←`/`→`) and right-click menus for feeds and articles, including bulk read/star
+  actions on multi-selected articles (`Ctrl`/`Shift`+click).
 
 ## Requirements
 

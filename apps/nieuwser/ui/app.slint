@@ -90,41 +90,139 @@ component ReaderText inherits StyledText {
     horizontal-stretch: 1;
 }
 
+// A pane divider: drag it, double-click it to restore the default width, or focus it with Tab
+// and use the arrow keys (Shift for larger steps).
 component Splitter inherits Rectangle {
+    in property <length> value;
+    in property <length> minimum;
+    in property <length> maximum;
+    in property <length> default-value;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback start();
+    callback resize(length);
+    callback finish();
+    private property <bool> dragging: false;
+    private property <length> drag-start-x;
+    private property <length> drag-start-value;
+    private property <bool> active: touch.has-hover || root.dragging || scope.has-focus;
+
     width: 7px;
     background: transparent;
-    callback start(length);
-    callback drag(length);
-    callback finish();
-    property <bool> dragging: false;
 
-    Rectangle {
-        x: (parent.width - 1px) / 2;
-        width: 1px;
-        height: parent.height;
-        background: Theme.border;
+    function request(width: length) {
+        root.resize(Math.max(root.minimum, Math.min(root.maximum, width)));
     }
 
-    TouchArea {
-        mouse-cursor: col-resize;
-        pointer-event(event) => {
-            if (event.button == PointerEventButton.left) {
-                if (event.kind == PointerEventKind.down) {
-                    root.dragging = true;
-                    root.start(self.absolute-position.x + self.pressed-x);
-                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
-                    if (root.dragging) {
-                        root.dragging = false;
-                        root.finish();
+    Rectangle {
+        width: scope.has-focus ? 3px : 1px;
+        x: (parent.width - self.width) / 2;
+        height: parent.height;
+        background: root.active ? Theme.accent : Theme.border;
+        animate background { duration: 120ms; }
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        // Only Tab focuses the divider, so a drag never steals focus or leaves a focus mark.
+        focus-on-click: false;
+        accessible-role: slider;
+        accessible-label: root.label;
+        accessible-value: Math.round(root.value / 1px);
+        accessible-value-minimum: root.minimum / 1px;
+        accessible-value-maximum: root.maximum / 1px;
+        accessible-value-step: 16;
+        accessible-action-increment => {
+            root.request(root.value + 16px);
+            root.finish();
+        }
+        accessible-action-decrement => {
+            root.request(root.value - 16px);
+            root.finish();
+        }
+        accessible-action-set-value(value) => {
+            if (value.is-float()) {
+                root.request(value.to-float() * 1px);
+                root.finish();
+            }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
+                let step = event.modifiers.shift ? 48px : 16px;
+                root.request(root.value + (event.text == Key.LeftArrow ? 0px - step : step));
+                accept
+            } else {
+                reject
+            }
+        }
+        key-released(event) => {
+            if (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
+                root.finish();
+                accept
+            } else {
+                reject
+            }
+        }
+
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: col-resize;
+            pointer-event(event) => {
+                if (event.button == PointerEventButton.left) {
+                    if (event.kind == PointerEventKind.down) {
+                        root.dragging = true;
+                        root.drag-start-x = self.absolute-position.x + self.pressed-x;
+                        root.drag-start-value = root.value;
+                        root.start();
+                    } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                        if (root.dragging) {
+                            root.dragging = false;
+                            root.finish();
+                        }
                     }
                 }
             }
-        }
-        moved => {
-            if (root.dragging) {
-                root.drag(self.absolute-position.x + self.mouse-x);
+            moved => {
+                if (root.dragging) {
+                    root.request(root.drag-start-value + self.absolute-position.x + self.mouse-x - root.drag-start-x);
+                }
+            }
+            double-clicked => {
+                root.dragging = false;
+                root.request(root.default-value);
+                root.finish();
             }
         }
+    }
+}
+
+// Fades the top and bottom edges of a scrolling surface into its background while there is
+// more content beyond that edge. It takes no input.
+component ScrollFade inherits Rectangle {
+    in property <color> surface;
+    in property <length> content-y;
+    in property <length> content-height;
+    in property <length> fade-height: 24px;
+    private property <length> edge: Math.min(root.fade-height, root.height / 2);
+
+    background: transparent;
+
+    Rectangle {
+        y: 0px;
+        width: parent.width;
+        height: root.edge;
+        background: @linear-gradient(180deg, root.surface 0%, root.surface.with-alpha(0) 100%);
+        opacity: root.content-y < -1px ? 1 : 0;
+        animate opacity { duration: 140ms; easing: ease-out; }
+    }
+
+    Rectangle {
+        y: parent.height - self.height;
+        width: parent.width;
+        height: root.edge;
+        background: @linear-gradient(180deg, root.surface.with-alpha(0) 0%, root.surface 100%);
+        opacity: root.content-height + root.content-y > root.height + 1px ? 1 : 0;
+        animate opacity { duration: 140ms; easing: ease-out; }
     }
 }
 
@@ -443,7 +541,10 @@ component FeedSidebar inherits Rectangle {
             color: Theme.text-muted;
         }
 
-        ListView {
+        Rectangle {
+        feed-list := ListView {
+            width: parent.width;
+            height: parent.height;
             accessible-role: list;
             for feed[i] in root.feeds : Rectangle {
                 clip: true;
@@ -540,6 +641,14 @@ component FeedSidebar inherits Rectangle {
                 }
             }
         }
+        ScrollFade {
+            width: parent.width;
+            height: parent.height;
+            surface: Theme.surface-alt;
+            content-y: feed-list.content-y;
+            content-height: feed-list.content-height;
+        }
+        }
     }
 }
 
@@ -588,8 +697,6 @@ export component MainWindow inherits Window {
     private property <length> reader-scroll-max: reader-scroll.content-height - reader-scroll.height;
     private property <length> reader-scroll-track: Math.max(1px, reader-frame.height - 32px);
     private property <length> reader-scroll-thumb-height: Math.max(Math.min(16px, reader-frame.height), reader-scroll-track * reader-scroll.height / reader-scroll.content-height);
-    property <length> drag-start-x;
-    property <length> drag-start-width;
     property <length> max-feed-width: root.width - root.list-width - 340px < 160px ? 160px : root.width - root.list-width - 340px;
     property <length> max-list-width: root.width - root.feed-width - 340px < 240px ? 240px : root.width - root.feed-width - 340px;
     property <length> menu-x;
@@ -633,6 +740,14 @@ export component MainWindow inherits Window {
     in-out property <ArticleFilter> article-filter: ArticleFilter.all;
     in-out property <length> article-content-y: 0px;
     private property <length> article-row-height: 64px;
+    // The article count at the last automatic `load-more`, so a page that adds nothing (or
+    // fails) is not requested again until the user scrolls.
+    private property <int> load-more-requested-at: -1;
+    private property <bool> load-more-due: root.has-more-articles
+        && article-list.visible-height > 0px
+        && root.articles.length != root.load-more-requested-at
+        && article-list.content-height + root.article-content-y - article-list.visible-height
+            <= 10 * root.article-row-height;
     in-out property <length> reader-content-y: 0px;
     in-out property <string> search-query;
 
@@ -718,6 +833,18 @@ export component MainWindow inherits Window {
     changed compact-page => {
         root.nav-presses = 0;
         root.reader-fling-step = 0.0;
+    }
+
+    changed article-content-y => { root.load-more-requested-at = -1; }
+
+    // Loads the next page shortly before the end of the article list scrolls into view.
+    Timer {
+        interval: 0ms;
+        running: root.load-more-due;
+        triggered => {
+            root.load-more-requested-at = root.articles.length;
+            root.load-more();
+        }
     }
 
     nav-timer := Timer {
@@ -1091,23 +1218,17 @@ export component MainWindow inherits Window {
 
             Splitter {
                 visible: !root.compact;
+                enabled: !root.compact && !root.settings-open;
                 x: root.feed-width;
                 width: 7px;
                 height: parent.height;
-                start(x) => {
-                    root.dismiss-search();
-                    root.drag-start-x = x;
-                    root.drag-start-width = root.feed-width;
-                }
-                drag(x) => {
-                    root.feed-width = root.drag-start-width + x - root.drag-start-x;
-                    if (root.feed-width < 160px) {
-                        root.feed-width = 160px;
-                    }
-                    if (root.feed-width > root.max-feed-width) {
-                        root.feed-width = root.max-feed-width;
-                    }
-                }
+                label: "Feed list width";
+                value: root.feed-width;
+                minimum: 160px;
+                maximum: root.max-feed-width;
+                default-value: 260px;
+                start => { root.dismiss-search(); }
+                resize(width) => { root.feed-width = width; }
                 finish => {
                     root.save-pane-widths(root.feed-width, root.list-width);
                 }
@@ -1187,7 +1308,10 @@ export component MainWindow inherits Window {
                         font-size: 0.8rem;
                     }
 
+                    Rectangle {
                     article-list := ListView {
+                        width: parent.width;
+                        height: parent.height;
                         content-y <=> root.article-content-y;
                         accessible-role: list;
                         for article[i] in root.articles : Rectangle {
@@ -1278,12 +1402,13 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    if root.has-more-articles : Button {
-                        text: "Load more";
-                        enabled: !root.settings-open;
-                        clicked => {
-                            root.load-more();
-                        }
+                    ScrollFade {
+                        width: parent.width;
+                        height: parent.height;
+                        surface: Theme.surface;
+                        content-y: article-list.content-y;
+                        content-height: article-list.content-height;
+                    }
                     }
                 }
             }
@@ -1293,20 +1418,14 @@ export component MainWindow inherits Window {
                 x: root.feed-width + root.list-width + 7px;
                 width: 7px;
                 height: parent.height;
-                start(x) => {
-                    root.dismiss-search();
-                    root.drag-start-x = x;
-                    root.drag-start-width = root.list-width;
-                }
-                drag(x) => {
-                    root.list-width = root.drag-start-width + x - root.drag-start-x;
-                    if (root.list-width < 240px) {
-                        root.list-width = 240px;
-                    }
-                    if (root.list-width > root.max-list-width) {
-                        root.list-width = root.max-list-width;
-                    }
-                }
+                enabled: !root.compact && !root.settings-open;
+                label: "Article list width";
+                value: root.list-width;
+                minimum: 240px;
+                maximum: root.max-list-width;
+                default-value: 400px;
+                start => { root.dismiss-search(); }
+                resize(width) => { root.list-width = width; }
                 finish => {
                     root.save-pane-widths(root.feed-width, root.list-width);
                 }
@@ -1658,6 +1777,13 @@ export component MainWindow inherits Window {
                                 }
                             }
                             }
+                        }
+                        ScrollFade {
+                            width: parent.width;
+                            height: parent.height;
+                            surface: Theme.surface;
+                            content-y: reader-scroll.content-y;
+                            content-height: reader-scroll.content-height;
                         }
                         if root.reader-loading : ReaderSkeleton { }
                         if root.nav-presses > 0 : NavHint {
