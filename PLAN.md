@@ -125,7 +125,8 @@ Reader blocks use native `StyledText` with inline emphasis, code, and clickable 
 renders the block model in an all-at-once `VerticalLayout` inside a `Flickable` (not a virtualized
 `ListView`, so images and touch drags work reliably); title/meta are
 leading blocks — the meta line is "feed · author · date", skipping empty parts — and a skeleton
-covers the loading gap. Dates are absolute ("29 Feb 2024"), computed in UTC from the stored
+covers the loading gap. With no article selected the reader shows a centered empty state
+(`ReaderKind.empty`: app icon, "No article selected", and the current next-article key). Dates are absolute ("29 Feb 2024"), computed in UTC from the stored
 `published` seconds so no timezone database is needed; the article list keeps its relative ages. Noto Emoji is bundled and registered as
 Slint's emoji fallback. Article images and feed icons are fetched on demand, cached in SQLite,
 rendered natively, and loaded with bounded concurrency; inline images are promoted out of

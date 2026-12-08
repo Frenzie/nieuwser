@@ -2318,10 +2318,7 @@ fn make_reader_rows(title: &str, meta: &str, content: Vec<ReaderBlock>) -> Vec<R
     let mut rows = Vec::with_capacity(content.len() + 3);
     if title.is_empty() {
         if content.is_empty() {
-            rows.push(text_reader_block(
-                ReaderKind::Empty,
-                "Select an article to read.",
-            ));
+            rows.push(text_reader_block(ReaderKind::Empty, "No article selected"));
         }
     } else {
         rows.push(text_reader_block(ReaderKind::Title, title));

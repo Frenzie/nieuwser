@@ -2035,13 +2035,45 @@ export component MainWindow inherits Window {
                                     width: reader-content.width;
                                 }
 
-                                if block.kind == ReaderKind.empty : Text {
-                                    text: block.label;
-                                    font-family: "Nieuwser Reader";
-                                    color: Theme.text-faint;
-                                    font-size: 13px * root.reader-zoom;
-                                    wrap: word-wrap;
-                                    width: reader-content.width;
+                                // Interface chrome, not article text, so it ignores the zoom.
+                                if block.kind == ReaderKind.empty : VerticalLayout {
+                                    padding-top: Math.max(24px, root.height * 0.22);
+                                    spacing: 10px;
+
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        Image {
+                                            source: @image-url("icons/nieuwser.svg");
+                                            width: 56px;
+                                            height: 56px;
+                                            image-fit: contain;
+                                            opacity: 0.35;
+                                        }
+                                    }
+                                    Text {
+                                        text: block.label;
+                                        color: Theme.text-muted;
+                                        font-size: 1.133rem;
+                                        font-weight: 600;
+                                        horizontal-alignment: center;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "Pick one from the list, or press";
+                                            color: Theme.text-faint;
+                                            font-size: 0.867rem;
+                                            vertical-alignment: center;
+                                        }
+                                        KeyCap { text: root.shortcut-next; }
+                                        Text {
+                                            text: "for the next one.";
+                                            color: Theme.text-faint;
+                                            font-size: 0.867rem;
+                                            vertical-alignment: center;
+                                        }
+                                    }
                                 }
 
                                 if block.kind == ReaderKind.rule : Rectangle {
