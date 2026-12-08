@@ -33,7 +33,8 @@ The surrounding feed list is illustrative demo data.
 - Token-based auth: the password is exchanged for an auth token and never stored.
 - Remembers the window size and position between launches (position is skipped on Wayland).
 - SQLite cache with a ~500 MB budget for article bodies and media; unread/starred bodies are never evicted.
-- Local search, light/dark themes, and keyboard-first navigation (`j`/`k` for the next/previous
+- Local search, light/dark themes (following the system by default), and keyboard-first
+  navigation (`j`/`k` for the next/previous
   article, `r`/`f` for read/star, `↑`/`↓`/`PageUp`/`PageDown`/`Space`/`Home`/`End` to scroll the
   reader, `Ctrl+A` to select all articles in the current view, `Ctrl+Z` to undo the last explicit
   read/star action, `Shift+↑`/`Shift+↓` to extend a selection in the list, `Esc` to close settings

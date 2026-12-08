@@ -1,4 +1,4 @@
-import { Button, CheckBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, ListView, Palette, ScrollView } from "std-widgets.slint";
 
 export enum FeedKind { all, starred, feed, folder }
 
@@ -9,6 +9,8 @@ export enum ArticleFilter { all, unread, read }
 export enum CompactPage { list, reader }
 
 export enum ShortcutAction { none, next, prev, read, star, open }
+
+export enum ColorMode { system, light, dark }
 
 enum MenuKind { none, feed, article }
 
@@ -48,7 +50,11 @@ export struct ReaderBlock {
 }
 
 export global Theme {
-    in property <bool> dark;
+    // With `ColorScheme.unknown` the widget style follows the operating system, and the only
+    // view of the scheme it picked is the palette it paints with.
+    out property <bool> dark: Palette.color-scheme == ColorScheme.unknown
+        ? Palette.background.to-oklch().lightness < 0.5
+        : Palette.color-scheme == ColorScheme.dark;
     out property <color> bg: dark ? #171715 : #f7f7f5;
     out property <color> surface: dark ? #1f1f1c : #ffffff;
     out property <color> surface-alt: dark ? #242420 : #fbfbf9;
@@ -728,7 +734,7 @@ export component MainWindow inherits Window {
     in property <[FeedRow]> feeds;
     in property <[ArticleRow]> articles;
     in-out property <bool> has-more-articles: false;
-    in-out property <bool> dark-mode: false;
+    in-out property <ColorMode> color-mode: ColorMode.system;
     in-out property <length> feed-width: 260px;
     in-out property <length> list-width: 400px;
     private property <bool> compact: false;
@@ -775,13 +781,17 @@ export component MainWindow inherits Window {
         root.menu-open = true;
     }
 
+    function apply-color-mode() {
+        Palette.color-scheme = root.color-mode == ColorMode.dark ? ColorScheme.dark
+            : root.color-mode == ColorMode.light ? ColorScheme.light
+            : ColorScheme.unknown;
+    }
+
     init => {
-        Palette.color-scheme = root.dark-mode ? ColorScheme.dark : ColorScheme.light;
+        root.apply-color-mode();
         root.compact = root.width < 900px;
     }
-    changed dark-mode => {
-        Palette.color-scheme = self.dark-mode ? ColorScheme.dark : ColorScheme.light;
-    }
+    changed color-mode => { root.apply-color-mode(); }
     in-out property <int> feed-index: 0;
     in-out property <int> article-index: -1;
     in property <string> reader-title;
@@ -846,7 +856,7 @@ export component MainWindow inherits Window {
     callback save-settings(string, string, string);
     callback set-mark-read-on-open(bool);
     callback set-mark-read-on-open-browser(bool);
-    callback set-dark-mode(bool);
+    callback set-color-mode(ColorMode);
     callback set-shortcut(ShortcutAction, string);
     callback reset-shortcuts();
     callback next-article();
@@ -2250,12 +2260,24 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                CheckBox {
-                    text: "Dark theme";
-                    checked <=> root.dark-mode;
-                    toggled => {
-                        root.set-dark-mode(self.checked);
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    Text {
+                        text: "Theme";
+                        vertical-alignment: center;
                     }
+                    ComboBox {
+                        model: ["Follow system", "Light", "Dark"];
+                        current-index: root.color-mode == ColorMode.light ? 1
+                            : root.color-mode == ColorMode.dark ? 2 : 0;
+                        accessible-label: "Theme";
+                        selected => {
+                            root.set-color-mode(self.current-index == 1 ? ColorMode.light
+                                : self.current-index == 2 ? ColorMode.dark : ColorMode.system);
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
                 }
 
                 Text {

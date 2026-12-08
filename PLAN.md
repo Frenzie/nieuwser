@@ -166,7 +166,10 @@ with a live preview of the adjacent article, and swipe right returns to the arti
 Double-clicking or middle-clicking an article row opens it in the browser; the reader toolbar
 also has a globe button for the selected article.
 Mark-read-on-open is optional in Settings (default on) for both the reader and "Open in browser".
-Light/dark theme is stored locally and also switches the standard Slint widget palette.
+The theme follows the system by default and can be forced to light or dark in Settings; the
+choice is stored locally (`color_mode`) and also switches the standard Slint widget palette. In
+system mode the palette's scheme is left unset so Slint tracks the OS, and `Theme.dark` is read
+back from the lightness of the palette's background.
 
 ## Release
 

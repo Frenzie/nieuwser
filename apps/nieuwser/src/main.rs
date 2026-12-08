@@ -169,9 +169,7 @@ fn main() -> Result<()> {
     ui.set_mark_read_on_open_browser(
         store.state("mark_read_on_open_browser")?.as_deref() != Some("0"),
     );
-    let dark_mode = store.state("dark_mode")?.as_deref() == Some("1");
-    ui.set_dark_mode(dark_mode);
-    ui.global::<Theme>().set_dark(dark_mode);
+    ui.set_color_mode(saved_color_mode(&store));
     let has_token = store.auth_token()?.is_some();
     if !has_token {
         ui.set_settings_open(true);
@@ -456,11 +454,12 @@ fn bind_callbacks(
     {
         let ui_weak = ui.as_weak();
         let store = store.clone();
-        ui.on_set_dark_mode(move |value| {
+        ui.on_set_color_mode(move |mode| {
             if let Some(ui) = ui_weak.upgrade() {
-                ui.set_dark_mode(value);
-                ui.global::<Theme>().set_dark(value);
-                save_flag(&ui, &store, "dark_mode", value);
+                ui.set_color_mode(mode);
+                if let Err(error) = store.set_state("color_mode", color_mode_name(mode)) {
+                    ui.set_status(format!("Settings failed: {error}").into());
+                }
             }
         });
     }
@@ -1043,6 +1042,26 @@ fn saved_article_filter(store: &Store) -> ArticleFilter {
         Some("unread") => ArticleFilter::Unread,
         Some("read") => ArticleFilter::Read,
         _ => ArticleFilter::All,
+    }
+}
+
+fn color_mode_name(mode: ColorMode) -> &'static str {
+    match mode {
+        ColorMode::System => "system",
+        ColorMode::Light => "light",
+        ColorMode::Dark => "dark",
+    }
+}
+
+// Before the theme could follow the system, `dark_mode` held a plain flag. Only an explicit
+// dark choice is carried over; everyone else starts out following the system.
+fn saved_color_mode(store: &Store) -> ColorMode {
+    match store.state("color_mode").ok().flatten().as_deref() {
+        Some("light") => ColorMode::Light,
+        Some("dark") => ColorMode::Dark,
+        Some(_) => ColorMode::System,
+        None if store.state("dark_mode").ok().flatten().as_deref() == Some("1") => ColorMode::Dark,
+        None => ColorMode::System,
     }
 }
 
@@ -3209,6 +3228,22 @@ mod shortcut_tests {
     }
 
     #[test]
+    fn color_mode_defaults_to_the_system_and_keeps_an_old_dark_choice() {
+        let store = Store::open_in_memory().unwrap();
+        assert_eq!(saved_color_mode(&store), ColorMode::System);
+        store.set_state("dark_mode", "0").unwrap();
+        assert_eq!(saved_color_mode(&store), ColorMode::System);
+        store.set_state("dark_mode", "1").unwrap();
+        assert_eq!(saved_color_mode(&store), ColorMode::Dark);
+        for mode in [ColorMode::Light, ColorMode::System, ColorMode::Dark] {
+            store
+                .set_state("color_mode", color_mode_name(mode))
+                .unwrap();
+            assert_eq!(saved_color_mode(&store), mode);
+        }
+    }
+
+    #[test]
     fn uses_freshrss_action_defaults_where_keys_do_not_conflict() {
         let defaults: Vec<_> = SHORTCUTS.iter().map(|(_, _, default)| *default).collect();
         assert_eq!(defaults, ["j", "k", "r", "f", "o"]);
@@ -3254,6 +3289,27 @@ mod reader_layout_tests {
         let gap = read_i16(&data, hhea + 8).unwrap();
         let ratio = (f32::from(ascender) - f32::from(descender) + f32::from(gap)) / f32::from(upm);
         assert!((ratio - READER_LINE_HEIGHT).abs() < 0.002);
+    }
+
+    #[test]
+    fn color_mode_switches_the_theme() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1000, 800));
+        ui.show().unwrap();
+        ui.set_color_mode(ColorMode::Dark);
+        slint::platform::update_timers_and_animations();
+        assert!(ui.global::<Theme>().get_dark());
+        let dark = ui.window().take_snapshot().unwrap();
+        ui.set_color_mode(ColorMode::Light);
+        slint::platform::update_timers_and_animations();
+        assert!(!ui.global::<Theme>().get_dark());
+        let light = ui.window().take_snapshot().unwrap();
+        assert_ne!(dark.as_bytes(), light.as_bytes());
+        // Headless there is no system preference to follow, which leaves the light default.
+        ui.set_color_mode(ColorMode::System);
+        slint::platform::update_timers_and_animations();
+        assert!(!ui.global::<Theme>().get_dark());
     }
 
     #[test]
