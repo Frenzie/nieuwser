@@ -542,6 +542,89 @@ component NavHint inherits Rectangle {
     }
 }
 
+// Dragging a list down from its top brings a label down with the finger; letting go once it
+// reads "Release to refresh" refreshes. A drag that starts further down scrolls as usual.
+component PullToRefresh inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> at-top: true;
+    in property <bool> refreshing: false;
+    callback refresh();
+
+    private property <length> trigger: 56px;
+    private property <bool> pulling: false;
+    private property <length> start-y;
+    private property <length> finger;
+    // The label follows at half the finger's pace and stops a little past the trigger.
+    private property <length> travel: Math.min(root.finger / 2, root.trigger + 16px);
+    // Released past the trigger: the label stays until the refresh ends.
+    private property <bool> waiting: false;
+
+    changed refreshing => {
+        if (!root.refreshing) {
+            root.waiting = false;
+        }
+    }
+
+    SwipeGestureHandler {
+        enabled: root.enabled && root.at-top && !root.waiting;
+        handle-swipe-down: true;
+        moved => {
+            if (self.swiping) {
+                if (!root.pulling) {
+                    root.pulling = true;
+                    root.start-y = self.current-position.y;
+                }
+                root.finger = Math.max(0px, self.current-position.y - root.start-y);
+            }
+        }
+        swiped => {
+            if (root.pulling && root.travel >= root.trigger) {
+                root.refresh();
+                root.waiting = root.refreshing;
+            }
+            root.pulling = false;
+            root.finger = 0px;
+        }
+        cancelled => {
+            root.pulling = false;
+            root.finger = 0px;
+        }
+
+        @children
+    }
+
+    Rectangle {
+        clip: true;
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.pulling ? root.travel - self.height
+                : root.waiting ? 12px
+                : -self.height - 12px;
+            width: label.preferred-width + 28px;
+            height: 32px;
+            border-radius: 16px;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.surface;
+            drop-shadow-color: #00000030;
+            drop-shadow-blur: 8px;
+            drop-shadow-offset-y: 2px;
+            animate y { duration: root.pulling ? 0ms : 150ms; easing: ease-out; }
+
+            label := Text {
+                text: root.waiting ? "Refreshing…"
+                    : root.travel >= root.trigger ? "Release to refresh"
+                    : "Pull to refresh";
+                color: root.pulling && root.travel < root.trigger ? Theme.text-muted : Theme.accent;
+                font-size: 0.8rem;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
 component UndoToast inherits Rectangle {
     in property <string> text;
     callback undo();
@@ -1508,6 +1591,14 @@ export component MainWindow inherits Window {
                     }
 
                     Rectangle {
+                    PullToRefresh {
+                        width: parent.width;
+                        height: parent.height;
+                        enabled: !root.settings-open && !root.syncing;
+                        at-top: root.article-content-y >= 0px;
+                        refreshing: root.syncing;
+                        refresh => { root.refresh(); }
+
                     article-list := ListView {
                         width: parent.width;
                         height: parent.height;
@@ -1599,6 +1690,7 @@ export component MainWindow inherits Window {
                                 }
                             }
                         }
+                    }
                     }
 
                     ScrollFade {

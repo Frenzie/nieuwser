@@ -104,7 +104,9 @@ the window, the feed tree becomes a drawer opened from the list header, and the 
 back button. Escape closes the drawer or returns from the reader to the list. The article list
 loads 300 items at a time and fetches the next page automatically when the list is scrolled to
 within ten rows of its end (a page that fails or adds nothing is retried only after the next
-scroll); empty states and a minimum window size keep the layout usable. The feed tree, article
+scroll); empty states and a minimum window size keep the layout usable. Dragging the article
+list down from its top refreshes (`PullToRefresh`, a `SwipeGestureHandler` around the `ListView`
+that is only enabled at the top and while no sync is running). The feed tree, article
 list, and reader fade into the pane background at an edge that has more content beyond it. The
 pane dividers can be dragged, double-clicked to restore the default width, or focused with Tab
 and moved with `←`/`→` (Shift for larger steps); they are exposed to assistive technology as

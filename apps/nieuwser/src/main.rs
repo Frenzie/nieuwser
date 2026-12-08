@@ -4154,6 +4154,63 @@ mod reader_layout_tests {
     }
 
     #[test]
+    fn pulling_the_article_list_down_from_its_top_refreshes() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1200, 800));
+        ui.set_articles(ModelRc::new(VecModel::from(list_rows(100))));
+        let refreshes = Rc::new(Cell::new(0));
+        ui.on_refresh({
+            let refreshes = refreshes.clone();
+            move || refreshes.set(refreshes.get() + 1)
+        });
+        ui.show().unwrap();
+        slint::platform::update_timers_and_animations();
+        let _ = ui.window().take_snapshot();
+
+        let drag = |from: f32, to: f32| {
+            let pos = |y: f32| slint::LogicalPosition::new(460.0, y);
+            let button = slint::platform::PointerEventButton::Left;
+            let pointer = |event| {
+                ui.window().dispatch_event(event);
+                slint::platform::update_timers_and_animations();
+            };
+            pointer(slint::platform::WindowEvent::PointerPressed {
+                position: pos(from),
+                button,
+            });
+            for step in 1..=10 {
+                let y = from + (to - from) * step as f32 / 10.0;
+                pointer(slint::platform::WindowEvent::PointerMoved { position: pos(y) });
+            }
+            pointer(slint::platform::WindowEvent::PointerReleased {
+                position: pos(to),
+                button,
+            });
+        };
+
+        // Too short a pull does nothing.
+        drag(200.0, 260.0);
+        assert_eq!(refreshes.get(), 0);
+        drag(200.0, 400.0);
+        assert_eq!(refreshes.get(), 1);
+        assert_eq!(ui.get_article_content_y(), 0.0);
+
+        // Away from the top the same drag belongs to the list.
+        ui.set_article_content_y(-600.0);
+        slint::platform::update_timers_and_animations();
+        drag(200.0, 400.0);
+        assert_eq!(refreshes.get(), 1);
+
+        // Nor does a pull refresh while a sync is already running.
+        ui.set_article_content_y(0.0);
+        ui.set_syncing(true);
+        slint::platform::update_timers_and_animations();
+        drag(200.0, 400.0);
+        assert_eq!(refreshes.get(), 1);
+    }
+
+    #[test]
     fn refresh_keeps_reader_position_and_read_items() {
         let _guard = init_headless();
         let ui = MainWindow::new().unwrap();
