@@ -172,6 +172,9 @@ compact reader, swipe up at the bottom or down at the top to switch to the next/
 with a live preview of the adjacent article, and swipe right returns to the article list.
 Double-clicking or middle-clicking an article row opens it in the browser; the reader toolbar
 also has a globe button for the selected article.
+After a read/star change an "Undo" toast (`undo-toast`) offers the same undo for six seconds. It
+appears for changes to several articles, and for single ones only in the compact layout, where
+the status line with the `Ctrl+Z` hint is hidden.
 Mark-read-on-open is optional in Settings (default on) for both the reader and "Open in browser".
 The theme follows the system by default and can be forced to light or dark in Settings; the
 choice is stored locally (`color_mode`) and also switches the standard Slint widget palette. In

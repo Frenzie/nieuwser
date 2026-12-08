@@ -853,6 +853,7 @@ fn bind_callbacks(
                 return;
             }
             state.lock().unwrap().undo.clear();
+            ui.set_undo_toast("".into());
             let _ = refresh_feeds(&ui, &store, &state);
             let _ = load_stream(&ui, &store, &state, ui.get_feed_index());
             schedule_push(&ui, &store, &state);
@@ -2591,6 +2592,7 @@ fn record_undo(state: &Arc<Mutex<UiState>>, action: UndoAction) {
 }
 
 fn undo_last(ui: &MainWindow, store: &Arc<Store>, state: &Arc<Mutex<UiState>>) {
+    ui.set_undo_toast("".into());
     let action = state.lock().unwrap().undo.pop_back();
     let Some(action) = action else {
         ui.set_status("Nothing to undo.".into());
@@ -2653,6 +2655,8 @@ fn mark_selected(
         (Flag::Starred, true) => format!("Starred {count} article(s)"),
         (Flag::Starred, false) => format!("Unstarred {count} article(s)"),
     };
+    ui.set_undo_toast_count(count as i32);
+    ui.set_undo_toast(done.as_str().into());
     ui.set_status(format!("{done} (queued) — Ctrl+Z to undo").into());
 }
 
@@ -4055,6 +4059,52 @@ mod reader_layout_tests {
 
     // Drives the real callback end to end: a bogus program must surface an error status and
     // must not mark the article read.
+    #[test]
+    fn undo_toast_shows_for_bulk_changes_and_undoes_on_click() {
+        let _guard = init_headless();
+        let ui = MainWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1200, 800));
+        let undone = Rc::new(Cell::new(0));
+        ui.on_undo({
+            let undone = undone.clone();
+            move || undone.set(undone.get() + 1)
+        });
+        ui.show().unwrap();
+        slint::platform::update_timers_and_animations();
+        let plain = ui.window().take_snapshot().unwrap();
+
+        // One change in the wide layout is announced by the status line alone.
+        ui.set_undo_toast_count(1);
+        ui.set_undo_toast("Marked 1 article(s) read".into());
+        let single = ui.window().take_snapshot().unwrap();
+        assert_eq!(plain.as_bytes(), single.as_bytes());
+
+        ui.set_undo_toast_count(3);
+        ui.set_undo_toast("Marked 3 article(s) read".into());
+        let bulk = ui.window().take_snapshot().unwrap();
+        assert_ne!(plain.as_bytes(), bulk.as_bytes());
+
+        // The Undo button sits at the right end of the centered toast.
+        let click = |x: f32| {
+            let position = slint::LogicalPosition::new(x, 724.0);
+            let button = slint::platform::PointerEventButton::Left;
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerPressed { position, button });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button });
+            slint::platform::update_timers_and_animations();
+        };
+        let mut x = 600.0;
+        while undone.get() == 0 && x < 900.0 {
+            click(x);
+            x += 10.0;
+        }
+        assert_eq!(undone.get(), 1);
+        assert_eq!(ui.get_undo_toast(), "");
+        let after = ui.window().take_snapshot().unwrap();
+        assert_eq!(plain.as_bytes(), after.as_bytes());
+    }
+
     #[test]
     fn open_with_command_reports_failures_and_leaves_the_article_unread() {
         let _guard = init_headless();

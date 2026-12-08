@@ -41,6 +41,8 @@ The surrounding feed list is illustrative demo data.
   or the feed drawer / return to the article list in compact mode, `?` for shortcut help). In the compact
   reader, swipe up at the bottom or down at the top to switch articles with a live preview;
   swipe right to return to the list.
+- An "Undo" toast after read/star changes to several articles (and after every such change in
+  compact mode).
 - Mark all read asks for confirmation before queueing the server action; it cannot be undone
   from Nieuwser.
 - Article zoom with `Ctrl` + `+`/`-`/`0`, remembered between launches.

@@ -542,6 +542,83 @@ component NavHint inherits Rectangle {
     }
 }
 
+component UndoToast inherits Rectangle {
+    in property <string> text;
+    callback undo();
+
+    width: Math.min(layout.preferred-width, root.limit);
+    height: 40px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: Theme.surface;
+    drop-shadow-color: #00000030;
+    drop-shadow-blur: 8px;
+    drop-shadow-offset-y: 2px;
+    accessible-role: none;
+
+    in property <length> limit;
+
+    // Swallows clicks so they don't reach the rows underneath.
+    TouchArea { }
+
+    layout := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        spacing: 8px;
+
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 0.867rem;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: action.preferred-width + 24px;
+                height: 32px;
+                border-radius: 16px;
+                background: touch.has-hover ? Theme.block : transparent;
+
+                action := Text {
+                    text: "Undo";
+                    color: Theme.accent;
+                    font-size: 0.867rem;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                scope := FocusScope {
+                    focus-on-click: false;
+                    accessible-role: button;
+                    accessible-label: "Undo: " + root.text;
+                    accessible-action-default => { root.undo(); }
+                    key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == " ") {
+                            root.undo();
+                            accept
+                        } else {
+                            reject
+                        }
+                    }
+
+                    touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.undo(); }
+                    }
+                }
+
+                if scope.has-focus : FocusRing { }
+            }
+        }
+    }
+}
+
 component ReaderSkeleton inherits Rectangle {
     background: Theme.surface;
 
@@ -839,6 +916,13 @@ export component MainWindow inherits Window {
     in-out property <string> settings-email;
     in-out property <string> settings-password;
     in-out property <string> settings-status;
+    // Offers to take back the last read/star change; empty hides the toast. The status line
+    // already carries the hint in the wide layout, so a single change only gets a toast where
+    // that line is hidden.
+    in-out property <string> undo-toast;
+    in property <int> undo-toast-count;
+    private property <bool> undo-toast-shown: root.undo-toast != ""
+        && (root.compact || root.undo-toast-count > 1);
     in-out property <bool> settings-busy;
     in property <bool> settings-has-account;
 
@@ -929,6 +1013,19 @@ export component MainWindow inherits Window {
         triggered => {
             root.load-more-requested-at = root.articles.length;
             root.load-more();
+        }
+    }
+
+    undo-toast-timer := Timer {
+        interval: 6s;
+        running: root.undo-toast != "";
+        triggered => { root.undo-toast = ""; }
+    }
+
+    // A second change while the toast is up gets the full time again.
+    changed undo-toast => {
+        if (root.undo-toast != "") {
+            undo-toast-timer.restart();
         }
     }
 
@@ -1968,6 +2065,18 @@ export component MainWindow inherits Window {
 
             }
         }
+        }
+    }
+
+    if root.undo-toast-shown : UndoToast {
+        x: (root.width - self.width) / 2;
+        // Clear of the next/previous article hint at the bottom of the reader.
+        y: root.height - self.height - 56px;
+        limit: root.width - 32px;
+        text: root.undo-toast;
+        undo => {
+            root.undo-toast = "";
+            root.undo();
         }
     }
 
