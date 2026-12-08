@@ -58,7 +58,10 @@ The surrounding feed list is illustrative demo data.
 
 There is a build that runs on Kobo e-readers in place of the reader's own software. It has
 only run in an emulator so far, not on a real device. Text fields bring up an on-screen
-keyboard.
+keyboard, but copying an account from the desktop app is easier than typing one in: close the
+desktop app, then copy the contents of its data directory (`~/.local/share/nieuwser/` on
+Linux: the `accounts` folder and the `active-account` file) into `.adds/nieuwser/data/` on the
+reader, so that `.adds/nieuwser/data/active-account` exists.
 
 1. Install [NickelMenu](https://github.com/pgaskin/NickelMenu) (it needs firmware 4.6 or
    later, and does not support firmware 5).

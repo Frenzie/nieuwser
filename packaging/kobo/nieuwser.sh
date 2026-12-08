@@ -20,6 +20,16 @@ export NIEUWSER_DATA_DIR="$PWD/data"
 # An empty file named "debug" next to this script makes the log list the input devices and
 # every touch and button event.
 [ -e debug ] && export NIEUWSER_EINK_LOG=1
+# Writes the log to storage early, and regularly while debugging, so that it survives a forced
+# restart.
+(
+	sleep 10
+	sync
+	while [ -e debug ] && pidof nieuwser >/dev/null; do
+		sleep 10
+		sync
+	done
+) &
 ./nieuwser >>nieuwser.log 2>&1
 
 sync
