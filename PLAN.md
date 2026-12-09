@@ -280,9 +280,10 @@ handling, and device testing are materially more.
 
 Status: the app builds for Kobo with `--no-default-features --features eink` and runs in an
 emulated reader (see "Developing with the emulator"): it draws through the stock kernel's e-ink
-driver and answers touch. Nothing has run on a physical e-reader. The target device is a Kobo
-Libra 2, which the emulator does not offer, so its display path is written but has never run.
-Kindle is assessed only.
+driver and answers touch. The target device is a Kobo Libra 2, which the emulator does not
+offer. It has been started on one (see "Seen on a Libra 2"), which turned up two bugs; their
+fixes, and everything written after them, have not been back on the device. Kindle is assessed
+only.
 
 Android-based e-readers remain the easier route: use the Android section and let the OS handle
 refresh. "Swiftly" means low-latency page turns, not animations: partial e-ink updates are
@@ -334,12 +335,54 @@ roughly A2 ~120 ms, DU ~260 ms, and GL16/GC16 ~450 ms; full flashes take seconds
   no use on a reader are hidden: theme, external program, keyboard shortcuts.
 - Fonts come from `fonts/` next to the binary (`NIEUWSER_FONT_DIR` overrides).
 - `getauxval` is defined in the binary on ARM, because the `kobo` toolchain's glibc lacks it.
-- `packaging/kobo/nieuwser.sh` is the launcher: it stops Nickel, runs the app with its data in
-  `.adds/nieuwser/data`, and reboots afterwards to get Nickel back.
+- `packaging/kobo/nieuwser.sh` is the launcher: it stops Nickel (asking first, then killing
+  what is left after five seconds, since Nickel does not always go), runs the app with its
+  data in `.adds/nieuwser/data` and its output in `.adds/nieuwser/nieuwser.log`, and reboots
+  afterwards to get Nickel back. It flushes the log to storage ten seconds after the start, so
+  that a forced restart does not lose it.
+- An account can be typed in on the reader, or copied from a desktop: with the desktop app
+  closed, copy its data directory's `accounts` folder and `active-account` file into
+  `.adds/nieuwser/data/`. A copied profile has not been seen working on a reader yet.
 - Environment: `NIEUWSER_SCALE` overrides the scale factor (default dpi/150, so 2 at 300 dpi);
   `NIEUWSER_EINK_SIZE=1264x1680` or `NIEUWSER_EINK_DUMP=frame.pgm` replaces the framebuffer by a
-  screen in memory, which runs on a desktop; `NIEUWSER_EINK_LOG=1` prints the input devices, every input event with what it was decoded
-  to, and each update; an empty file `.adds/nieuwser/debug` makes the launcher set it.
+  screen in memory, which runs on a desktop; `NIEUWSER_EINK_LOG=1` prints the input devices,
+  every input event with what it was decoded to, and each update. An empty file
+  `.adds/nieuwser/debug` makes the launcher set it and flush the log every ten seconds.
+
+### Seen on a Libra 2 (2026-12-08)
+
+From the log of a first run of the release archive on a real reader:
+
+- The model is recognised, and the framebuffer is `mxc_epdc_fb`, 1264x1680 at 32 bpp with
+  1280 pixels per row. No refresh call failed, so `MXCFB_SEND_UPDATE_V2` is accepted.
+- The rotation was 3, not the 1 that FBInk and Plato give for upright: Nickel had turned the
+  screen for the way the reader was held. Touch assumed rotation 1 and was off. Fixed since
+  by deriving the layout from the rotation; not confirmed on the device.
+- Input devices: `event0` "Elan Touchscreen" (range 1680x1264), `event1` "kx122-accel" (the
+  motion sensor), `event2` "P15USB30216C", `event3` "gpio-keys", `event4` "bd71828-pwrkey".
+- With a profile copied from a desktop the app panicked in the renderer, because it restored
+  the desktop window's size. Fixed since; not confirmed on the device.
+
+### Known gaps
+
+- Changing or adding an account restarts the app by starting a second copy and exiting. Under
+  the launcher that exit reboots the reader. Signing in on the reader therefore probably ends
+  in a reboot, after which the account should be there; not tried. The launcher or the app
+  needs a restart that stays inside one launcher run.
+- The touch decoder treats a touch size or pressure of 0 as the finger lifting on every
+  reader. KOReader does that only on the models that mean it; if a Libra 2 sends 0 during a
+  touch, taps are lost. The debug log would show it.
+- Auto-rotation has a table row for the Libra 2 only, taken from Plato and never seen
+  working. Forma, Libra H2O, Sage, Elipsa and Libra Colour have a sensor and no row. There is
+  no setting to lock the rotation, only the environment variable.
+- Key presses on the on-screen keyboard use the ordinary partial update. `Update::Fast` (DU)
+  exists and is unused; whether typing lags can only be judged on a panel.
+- Still gray in the e-ink look: button fills, the checkbox, placeholder text, and the globe
+  icon in the reader toolbar. They come from the widget style and the icons.
+- Quitting reboots. There is no suspend: the power button and the sleep cover quit.
+- Wi-Fi has to be on before starting; nothing brings it up or shows its state.
+- `open_external` and the "open in browser" actions are still there and do nothing useful.
+- Only `MXCFB_SEND_UPDATE_V2` and hwtcon readers are supported.
 
 ### Developing with the emulator
 
@@ -372,9 +415,8 @@ packaging/kobo/dev.sh off
 
 `packaging/kobo/package.sh` makes `nieuwser-<version>-kobo.zip` (`dev.sh` uses it too): the
 app in `.adds/nieuwser/` and a NickelMenu entry in `.adds/nm/nieuwser`, to extract at the top of
-a reader's storage. CI builds it on every push and the release workflow attaches it. Starting
-it from NickelMenu on a real Kobo is untested; NickelMenu does not support firmware 5, so the
-emulated reader cannot test that either.
+a reader's storage. CI builds it on every push and the release workflow attaches it.
+NickelMenu does not support firmware 5, so the emulated reader cannot test the menu entry.
 
 ### Verified (2026-12-08)
 
@@ -399,10 +441,12 @@ With the prebuilt koxtoolchain 2026.08 toolchains, Rust 1.100.1, and `qemu-arm-s
   system"). Pointing `SSL_CERT_FILE` at a PEM bundle works, so the launcher can ship one.
 
 - In the emulated Tolino Shine 5 the `eink` build of the app draws the account dialog through
-  hwtcon at 8 and at 32 bpp, and a tap injected at a checkbox toggles it. The binary's newest glibc symbol version is 2.15.
+  hwtcon at 8 and at 32 bpp, and a tap injected at a checkbox toggles it, also with the
+  picture turned to landscape. The binary's newest glibc symbol version is 2.15.
 
-Not verified: anything involving a real panel, touch controller, or Wi-Fi chip, and the
-`mxc_epdc_fb` path. The lifecycle notes below are from KOReader's source, not from experiments.
+Not verified: Wi-Fi and a sync on any reader, and on a real panel anything beyond what "Seen
+on a Libra 2" lists. The lifecycle notes below are from KOReader's source, not from
+experiments.
 
 ### Targets
 
@@ -549,11 +593,12 @@ toolchains abort under qemu even for a C hello-world, which says nothing about t
 ### Order of work
 
 1. Done: e-ink platform, Kobo display paths for Mk.7+ and MediaTek, touch and buttons, launcher,
-   emulator workflow, on-screen keyboard.
-2. Sign in and sync from the emulated reader.
-3. A Libra 2 in hand (or a dump of one for the emulator): confirm the `mxc_epdc_fb` path, the
-   touch orientation, the page buttons, and Wi-Fi surviving the launch.
-4. UI profile and memory caps.
+   emulator workflow, release archive, on-screen keyboard, black-on-white look, rotation.
+2. On the Libra 2, with the `debug` file: confirm touch at both portrait rotations, the page
+   buttons, the motion sensor's four positions, and a copied profile.
+3. A restart that does not reboot the reader, then sign in and sync on a reader, with Wi-Fi
+   surviving the launch.
+4. The rest of "Known gaps" and the UI profile; memory caps.
 5. Restart Nickel instead of rebooting; suspend handling; Wi-Fi bring-up; Kindle.
 
 ## Milestones
